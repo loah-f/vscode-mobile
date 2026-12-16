@@ -160,11 +160,14 @@ jobs:
           if [[ -s "$PROOT_DIR/loader/loader-m32" ]]; then
             install -m 0755 "$PROOT_DIR/loader/loader-m32" dist/proot/loader-m32
           fi
-          for binary in dist/proot/*; do
+          for binary in dist/proot/proot dist/proot/loader; do
             file "$binary"
-            "$TOOLCHAIN/bin/llvm-readelf" -h "$binary"
-            "$TOOLCHAIN/bin/llvm-readelf" -h "$binary" | grep -q 'AArch64'
+            "$TOOLCHAIN/bin/llvm-readelf" -h "$binary" | tee /dev/stderr | grep -q 'AArch64'
           done
+          if [[ -f dist/proot/loader-m32 ]]; then
+            file dist/proot/loader-m32
+            "$TOOLCHAIN/bin/llvm-readelf" -h dist/proot/loader-m32
+          fi
           "$TOOLCHAIN/bin/llvm-strip" dist/proot/proot dist/proot/loader
           (cd dist && find proot -type f -print0 | sort -z | xargs -0 sha256sum > FILES.sha256)
           python3 - <<'PY'
@@ -203,7 +206,7 @@ jobs:
           path: |
             dist/proot-android-arm64-experimental.zip
             dist/proot-android-arm64-experimental.zip.sha256
-            dist/proot/proot-artifact-manifest.json
-            dist/proot/FILES.sha256
+            dist/proot-artifact-manifest.json
+            dist/FILES.sha256
           if-no-files-found: error
           retention-days: 14

@@ -65,8 +65,10 @@ static void kill_and_reap_all(void) {
     }
     while (tracee_count > 0) {
         int status;
-        pid_t got = waitpid(-1, &status, __WALL);
-        if (got > 0) remove_tracee(got);
+        pid_t tracked = tracees[tracee_count - 1];
+        pid_t got = waitpid(tracked, &status, __WALL);
+        if (got == tracked || (got < 0 && errno == ECHILD))
+            remove_tracee(tracked);
         else if (got < 0 && errno == EINTR) continue;
         else break;
     }
@@ -124,8 +126,23 @@ int main(void) {
 
     for (;;) {
         if (tracee_count == 0) break;
-        pid_t pid = waitpid(-1, &status, __WALL | WNOHANG);
-        if (pid == 0 || (pid < 0 && errno == EINTR)) {
+        pid_t pid = 0;
+        int wait_error = 0;
+        for (size_t i = 0; i < tracee_count; ++i) {
+            pid_t candidate = waitpid(tracees[i], &status, __WALL | WNOHANG);
+            if (candidate > 0) { pid = candidate; break; }
+            if (candidate < 0 && errno != EINTR && errno != ECHILD) {
+                wait_error = errno;
+                break;
+            }
+        }
+        if (wait_error != 0) {
+            report("wait_tracked_tracee", "fail", wait_error,
+                   (long)tracee_count);
+            kill_and_reap_all();
+            return 6;
+        }
+        if (pid == 0) {
             if (now_ms() >= deadline) {
                 report("process_tree_timeout", "fail", ETIMEDOUT,
                        (long)tracee_count);
@@ -136,13 +153,6 @@ int main(void) {
             nanosleep(&pause, NULL);
             continue;
         }
-        if (pid < 0) {
-            int err = errno;
-            report("wait_any_tracee", "fail", err, (long)tracee_count);
-            kill_and_reap_all();
-            return 6;
-        }
-
         if (WIFEXITED(status) || WIFSIGNALED(status)) {
             exits++;
             remove_tracee(pid);

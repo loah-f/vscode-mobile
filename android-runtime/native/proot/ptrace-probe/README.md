@@ -68,8 +68,8 @@ The source has not been compiled or run yet.
 
 ## Remaining stages
 
-- Add explicit fork/clone event tracing and descendant reaping.
-- Add exec-event validation using a controlled probe executable.
+- Extend process-tree coverage to clone/thread events and stress multiple descendants.
+- Validate cleanup under forced timeout and injected failures on-device.
 - Add isolated seccomp filter/event test; seccomp remains optional.
 - Integrate the probe result with `RuntimeProbeGate`.
 - Run on physical Android 10/API 29+ ARM64 devices and current Android

@@ -3,7 +3,9 @@
  *
  * The tracee creates one child. That child execs the Android system shell
  * with a fixed, harmless command. The tracer must observe FORK and EXEC
- * events and reap both tracees. This is a diagnostic, not a PRoot test.
+ * events and reap both tracees. The tracee parent deliberately does not
+ * wait for its child: both tasks are reaped by the ptrace tracer, avoiding
+ * competing wait-status consumers. This is a diagnostic, not a PRoot test.
  */
 
 #define _GNU_SOURCE
@@ -11,7 +13,6 @@
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <sys/ptrace.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -98,12 +99,7 @@ int main(void) {
             execve("/system/bin/sh", argv, envp);
             _exit(103);
         }
-        int status = 0;
-        while (waitpid(child, &status, 0) < 0) {
-            if (errno == EINTR) continue;
-            _exit(104);
-        }
-        _exit(WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 105);
+        _exit(0);
     }
 
     if (!add_tracee(root)) {

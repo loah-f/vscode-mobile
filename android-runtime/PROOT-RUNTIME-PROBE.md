@@ -58,3 +58,21 @@ PRoot is not a security boundary against malicious guest code. The Android app
 sandbox remains the primary boundary. The probe only establishes that this
 specific packaged PRoot executable can launch a minimal shell in the tested
 rootfs on this device.
+
+
+## Policy and adapter wiring added
+
+Two small integration layers now connect the existing pieces:
+
+- `installer-android/ProotRuntimeProbe.kt` calls `ProotProbeRunner` and
+  immediately evaluates its structured execution with `RuntimeProbePolicy`.
+- `installer-core/RuntimeProbeGate.kt` combines the static compatibility
+  report with the runtime result. It skips the runtime probe when static
+  compatibility is blocked and exposes `installationAllowed` only when the
+  device is statically compatible **and** the probe status is `PASSED`.
+  A missing runtime result remains a closed gate.
+
+These are source-level integration steps. They have not yet been compiled,
+unit-tested, wired into an Android application lifecycle, or verified on a
+physical device. The caller must still supply the real device information,
+storage estimate, pinned PRoot executable and staged rootfs.

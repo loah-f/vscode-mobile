@@ -66,9 +66,27 @@ Run it as a child of the app process. A device may restrict shell execution
 or ptrace differently from a developer shell; record the exact app context.
 The source has not been compiled or run yet.
 
+
+
+## Stage 3: clone/thread event probe
+
+`clone_thread_probe.c` creates a single Linux thread with the `clone()`
+wrapper and the required `CLONE_VM | CLONE_FS | CLONE_FILES |
+CLONE_SIGHAND | CLONE_THREAD` flags. The tracer enables
+`PTRACE_O_TRACECLONE`, reads the new TID with `PTRACE_GETEVENTMSG`,
+resumes the newly attached task, and observes task exit notifications.
+
+Build with the same NDK command as stage 1, substituting
+`clone_thread_probe.c` and output name `clone_thread_probe`.
+
+This checks one thread-creation path only. It does not cover all clone flag
+combinations, pthread behavior, concurrent thread stress, fork-from-thread,
+or PRoot's full process model. It has a bounded tracer deadline and attempts
+to kill/reap tracked tasks on failure. Run it inside the app process context.
+
 ## Remaining stages
 
-- Extend process-tree coverage to clone/thread events and stress multiple descendants.
+- Stress multiple simultaneous clone/fork descendants and validate all cleanup paths.
 - Validate cleanup under forced timeout and injected failures on-device.
 - Add isolated seccomp filter/event test; seccomp remains optional.
 - Integrate the probe result with `RuntimeProbeGate`.

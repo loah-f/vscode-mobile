@@ -60,7 +60,7 @@ jobs:
           unzip -q "$archive"
           ndk_dir="$RUNNER_TEMP/android-ndk/android-ndk-${NDK_VERSION}"
           test -f "$ndk_dir/build/cmake/android.toolchain.cmake"
-          grep -Eq '^Pkg.Revision *= *${NDK_REVISION}$' "$ndk_dir/source.properties"
+          grep -Eq "^Pkg.Revision *= *${NDK_REVISION}$" "$ndk_dir/source.properties"
           echo "ANDROID_NDK_HOME=$ndk_dir" >> "$GITHUB_ENV"
 
       - name: Build all four native diagnostics

@@ -25,10 +25,10 @@ an Android/NDK-compatible executable or validate Android ptrace behavior.
 2. Evaluate the Termux PRoot patch set as a separate, reviewable input. Termux
    describes its repository as an upstream PRoot copy with patches for Termux;
    do not silently substitute its moving default branch for the upstream pin.
-3. Build for Android `arm64-v8a` with a pinned Android NDK/toolchain and
-   explicit target API. NDK r29 is only a candidate reference: an independent
-   Android build project reports using it, but that is not an upstream
-   compatibility guarantee.
+3. Build for Android `arm64-v8a` with Android NDK r30 LTS and explicit
+   target API 29. The experimental workflow verifies the NDK archive against
+   Google's published SHA-1, then records a locally computed SHA-256 for
+   provenance (the computed SHA-256 is not represented as a vendor checksum).
 4. Record every patch, dependency version, compiler flag, environment value,
    source archive digest and build workflow revision.
 5. Run upstream tests where feasible, then Android-specific smoke tests on
@@ -134,22 +134,26 @@ non-release experiment that:
 - fetches the immutable upstream PRoot commit recorded above;
 - targets `arm64-v8a` with Android API 29;
 - builds talloc and then PRoot/loader using an Android NDK cross-toolchain;
-- verifies downloaded NDK and talloc archives against required SHA-256 values;
+- verifies the NDK archive against Google's published SHA-1 and verifies the
+  Talloc source tarball using Samba's detached GPG signature and pinned primary
+  key fingerprint; locally computed SHA-256 values are recorded for provenance;
 - checks the ELF machine type of the main PRoot and loader binaries;
 - creates a package manifest and SHA-256 inventory; and
 - uploads a short-lived GitHub Actions artifact, never a GitHub Release.
 
-### Required repository variables
+### Build-input verification
 
-Before manually running the workflow, maintainers must configure:
+The workflow no longer requires manually supplied repository checksum
+variables. It uses the vendor-published NDK r30 Linux archive SHA-1
+(`5107f898313790e449e87eee2183d9a20602dee9`) and verifies the Talloc 2.4.3
+detached signature against the Samba distribution key fingerprint
+`81F5E2832BD2545A1897B713AA99442FB680B620`. It also computes SHA-256 for
+downloaded inputs and records the Talloc archive digest in build provenance;
+these locally computed digests are not substitutes for vendor authentication.
 
-- `NDK_R29_LINUX_SHA256`: independently verified SHA-256 of Google's
-  `android-ndk-r29-linux.zip` archive;
-- `TALLOC_243_SHA256`: independently verified SHA-256 of Samba's
-  `talloc-2.4.3.tar.gz` archive.
-
-The workflow fails closed if either variable is absent or malformed. Do not
-copy hashes from untrusted mirrors or from an artifact's own manifest.
+The Samba FAQ specifies that release signatures are checked against the
+uncompressed tarball. The workflow therefore decompresses the downloaded
+Talloc archive and verifies the detached signature over that tar file.
 
 ### Known limitations
 

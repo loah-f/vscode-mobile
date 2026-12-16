@@ -16,7 +16,7 @@ env:
   NDK_VERSION: r30
   NDK_ARCHIVE: android-ndk-r30-linux.zip
   NDK_SHA1: 5107f898313790e449e87eee2183d9a20602dee9
-  SAMBA_SIGNING_FINGERPRINT: 81F5E2832BD2545A1897B713AA99442FB680B620
+  TALLOC_SIGNING_FINGERPRINT: 9147A339719518EE9011BCB54793916113084025
   ANDROID_API: "29"
   TALLOC_VERSION: 2.4.3
   TARGET: aarch64-linux-android
@@ -73,15 +73,30 @@ jobs:
           curl --fail --location --retry 3 \
             "https://download.samba.org/pub/samba/samba-pubkey.asc" \
             --output samba-pubkey.asc
-          actual_fingerprint="$(gpg --batch --with-colons --import-options show-only --import samba-pubkey.asc | awk -F: '$1=="fpr" {print toupper($10); exit}')"
-          test "$actual_fingerprint" = "$SAMBA_SIGNING_FINGERPRINT"
           GNUPGHOME="$RUNNER_TEMP/gnupg"
           export GNUPGHOME
           mkdir -m 700 "$GNUPGHOME"
+          # The official Samba key bundle contains multiple keys. Pin the
+          # Talloc signing key explicitly instead of assuming the first key
+          # in the bundle signed this release.
+          gpg --batch --with-colons --import-options show-only --import samba-pubkey.asc \
+            > samba-pubkey-fingerprints.txt
+          awk -F: -v want="$TALLOC_SIGNING_FINGERPRINT" '
+            $1 == "fpr" && toupper($10) == want { found = 1 }
+            END { exit !found }
+          ' samba-pubkey-fingerprints.txt
           gpg --batch --import samba-pubkey.asc
           gzip -dc "$archive" > "talloc-${TALLOC_VERSION}.tar"
-          gpg --batch --status-fd 1 --verify "talloc-${TALLOC_VERSION}.tar.asc" "talloc-${TALLOC_VERSION}.tar" 2>&1 | tee talloc-signature.log
-          grep -F "[GNUPG:] VALIDSIG $SAMBA_SIGNING_FINGERPRINT " talloc-signature.log
+          gpg --batch --status-fd 1 --verify "talloc-${TALLOC_VERSION}.tar.asc" "talloc-${TALLOC_VERSION}.tar" \
+            > talloc-signature.status 2> talloc-signature.log
+          cat talloc-signature.log
+          # Require both the signing-key fingerprint and its primary-key
+          # fingerprint to match the pinned official Talloc key.
+          awk -v want="$TALLOC_SIGNING_FINGERPRINT" '
+            $1 == "[GNUPG:]" && $2 == "VALIDSIG" &&
+              toupper($3) == want && toupper($NF) == want { valid = 1 }
+            END { exit !valid }
+          ' talloc-signature.status
           sha256sum "$archive" | tee talloc-source-archive.sha256
           tar --no-same-owner -xzf "$archive"
 

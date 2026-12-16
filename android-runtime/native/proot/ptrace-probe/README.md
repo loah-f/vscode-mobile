@@ -74,7 +74,10 @@ The source has not been compiled or run yet.
 wrapper and the required `CLONE_VM | CLONE_FS | CLONE_FILES |
 CLONE_SIGHAND | CLONE_THREAD` flags. The tracer enables
 `PTRACE_O_TRACECLONE`, reads the new TID with `PTRACE_GETEVENTMSG`,
-resumes the newly attached task, and observes task exit notifications.
+resumes the newly attached task, and observes task exit notifications. Both
+process-tree probes now wait for and reap only TIDs they explicitly track;
+they do not use a catch-all `waitpid(-1)` that could consume an unrelated
+child owned by the host app.
 
 Build with the same NDK command as stage 1, substituting
 `clone_thread_probe.c` and output name `clone_thread_probe`.

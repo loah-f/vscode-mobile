@@ -87,11 +87,34 @@ combinations, pthread behavior, concurrent thread stress, fork-from-thread,
 or PRoot's full process model. It has a bounded tracer deadline and attempts
 to kill/reap tracked tasks on failure. Run it inside the app process context.
 
+
+
+## Stage 4: optional seccomp event probe
+
+`seccomp_probe.c` installs a minimal classic-BPF filter in a traced child.
+The filter returns `SECCOMP_RET_TRACE` for `getpid` and allows other
+syscalls. The parent requests `PTRACE_O_TRACESECCOMP` and checks for
+`PTRACE_EVENT_SECCOMP`.
+
+Build with the same NDK command as stage 1, substituting
+`seccomp_probe.c` and output name `seccomp_probe`.
+
+Interpretation:
+
+- `status=pass` for the event means this specific seccomp tracing path worked.
+- `status=unsupported` means the option, filter, or event path was unavailable
+  in this app/device context. This must not invalidate ordinary ptrace if
+  stages 1-3 pass.
+- `status=fail` indicates a probe execution error and needs investigation.
+
+This probe does not establish that PRoot's complete seccomp filter is safe or
+compatible. It has not been compiled or executed on Android. Seccomp remains
+an optional optimization; the ordinary ptrace fallback remains mandatory.
+
 ## Remaining stages
 
 - Stress multiple simultaneous clone/fork descendants and validate all cleanup paths.
 - Validate cleanup under forced timeout and injected failures on-device.
-- Add isolated seccomp filter/event test; seccomp remains optional.
 - Integrate the probe result with `RuntimeProbeGate`.
 - Run on physical Android 10/API 29+ ARM64 devices and current Android
   versions from at least two vendors where possible.

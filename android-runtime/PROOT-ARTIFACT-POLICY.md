@@ -97,3 +97,29 @@ instrumentation tests and physical-device probes have all passed.
 - Upstream source/build instructions: https://github.com/proot-me/proot
 - Termux patch-set description: https://github.com/termux/proot
 - Android build reference (unapproved): https://github.com/ahmed-alnassif/proot
+
+
+## Review of the Android build reference
+
+The reference workflow was inspected at repository commit
+`ahmed-alnassif/proot@bf5470c42baa40354616ea4c52c0884c1a62ebed`.
+It confirms useful implementation details (Android NDK r29, aarch64 target,
+static talloc 2.4.3, and packaging of `proot`, `loader` and `loader-m32`).
+However, it is **not approved as our production build pipeline** because:
+
+- it checks out `termux/proot` from the moving `master` branch with shallow
+  history, rather than an immutable source commit;
+- the workflow uses mutable action version tags rather than commit-SHA pins;
+- its target API is 24, while this project targets Android 10 / API 29 or newer;
+- the build release name is derived from the current Termux master commit, not
+  from a declared upstream PRoot release/source lock;
+- the shown workflow downloads NDK and talloc archives without verifying
+  published archive checksums in the workflow;
+- its generated checksum file protects the resulting ZIP against accidental
+  corruption only when the checksum file itself is obtained through a trusted
+  channel; it does not establish source provenance or signed release identity.
+
+The workflow is therefore a technical reference, not an artifact source to
+consume. Our implementation should pin source and actions, raise the target
+API to the project's supported baseline, verify toolchain/dependency inputs,
+and publish provenance alongside the binary package.

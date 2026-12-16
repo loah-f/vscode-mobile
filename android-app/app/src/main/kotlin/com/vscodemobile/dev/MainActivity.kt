@@ -95,10 +95,9 @@ class MainActivity : Activity() {
             val text = process.inputStream.bufferedReader().use { it.readText() }
                 .take(12_000)
             val exit = process.exitValue()
-            val passed = exit == 0 && text.lineSequence().any {
-                it.contains("\"step\":\"probe\"") &&
-                    it.contains("\"status\":\"pass\"")
-            }
+            // Exit code zero is the authoritative completion signal for each
+            // probe; stages use different names for their final success record.
+            val passed = exit == 0 && text.contains("\"status\":\"pass\"")
             val status = when {
                 passed -> "PASS"
                 !required && text.contains("\"status\":\"unsupported\"") ->

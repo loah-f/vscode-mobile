@@ -17,14 +17,20 @@ sufficient for runtime approval.
 
 ### Build with the NDK (CMake harness)
 
-A standalone CMake harness builds all four probes for `arm64-v8a` and Android API 29+, with warnings treated as errors. It requires CMake 3.22.1+ and Ninja. Set `ANDROID_NDK_HOME` to the installed NDK and run:
+A standalone CMake harness builds all four probes for `arm64-v8a` and
+Android API 29+, with warnings treated as errors. CMake independently rejects
+other ABIs and API levels below 29. It requires CMake 3.22.1+ and Ninja.
+Set `ANDROID_NDK_HOME` to the installed NDK and run:
 
 ```sh
 export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/<installed-version>"
 ./build-android-arm64.sh
 ```
 
-The script uses the NDK CMake toolchain and writes outputs to `build/android-arm64/`. This harness is not yet wired into Gradle or the Android app. It has not yet been executed in CI or against an installed NDK in this development session.
+The script uses the NDK CMake toolchain and writes outputs to
+`build/android-arm64/`. This harness is not yet wired into Gradle or the
+Android app. It has not yet been executed in CI or against an installed NDK
+in this development session.
 
 ### Run
 
@@ -69,9 +75,9 @@ wrapper and the required `CLONE_VM | CLONE_FS | CLONE_FILES |
 CLONE_SIGHAND | CLONE_THREAD` flags. The tracer enables
 `PTRACE_O_TRACECLONE`, reads the new TID with `PTRACE_GETEVENTMSG`,
 resumes the newly attached task, and observes task exit notifications. Both
-process-tree probes now wait for and reap only TIDs they explicitly track;
-they do not use a catch-all `waitpid(-1)` that could consume an unrelated
-child owned by the host app.
+process-tree probes wait for and reap only TIDs they explicitly track; they
+do not use a catch-all `waitpid(-1)` that could consume an unrelated child
+owned by the host app.
 
 Built automatically by `./build-android-arm64.sh` as part of the four-target harness.
 
@@ -117,4 +123,16 @@ to the installer gate. Shipping remains blocked.
 
 ## Automated build (GitHub Actions)
 
-The manual NDK harness also has a repository workflow at `.github/workflows/build-ptrace-probes-android-arm64.yml`. It is intentionally `workflow_dispatch` only and builds the four ARM64/API 29 diagnostic executables, checks their ELF headers, generates SHA-256 checksums, and uploads a 14-day diagnostic artifact. Before dispatching it, configure the repository Actions variable `NDK_R29_LINUX_SHA256` with the independently trusted SHA-256 for Google's official `android-ndk-r29-linux.zip` archive. The workflow fails closed if the variable is missing or malformed. A successful CI build proves compilation and ELF architecture only; it does not prove that ptrace works on a physical Android device.
+The repository workflow at `.github/workflows/build-ptrace-probes-android-arm64.yml`
+is intentionally `workflow_dispatch` only. It downloads the official Android
+NDK r30 LTS archive, verifies it against the SHA-1 checksum published by
+Google, verifies the exact NDK revision, and builds the four ARM64/API 29
+diagnostic executables. Google's downloads page publishes SHA-1 (not SHA-256)
+for this archive; the workflow uses that published value and does not claim
+SHA-256 archive verification. It checks ELF headers, generates SHA-256
+checksums for the resulting probe binaries, and uploads a 14-day diagnostic
+artifact.
+
+A successful CI build proves compilation and ELF architecture only; it does
+not prove that ptrace works on a physical Android device. Device execution,
+installer-gate integration, and production approval remain separate steps.

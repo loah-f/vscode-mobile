@@ -118,3 +118,7 @@ an optional optimization; the ordinary ptrace fallback remains mandatory.
 
 Source added for review. Not compiled, not run on Android, and not connected
 to the installer gate. Shipping remains blocked.
+
+## Automated build (GitHub Actions)
+
+The manual NDK harness also has a repository workflow at `.github/workflows/build-ptrace-probes-android-arm64.yml`. It is intentionally `workflow_dispatch` only and builds the four ARM64/API 29 diagnostic executables, checks their ELF headers, generates SHA-256 checksums, and uploads a 14-day diagnostic artifact. Before dispatching it, configure the repository Actions variable `NDK_R29_LINUX_SHA256` with the independently trusted SHA-256 for Google's official `android-ndk-r29-linux.zip` archive. The workflow fails closed if the variable is missing or malformed. A successful CI build proves compilation and ELF architecture only; it does not prove that ptrace works on a physical Android device.

@@ -16,8 +16,8 @@
     "reviewStatus": "not-reviewed"
   },
   "toolchain": {
-    "androidNdk": "29 (candidate only; not approved)",
-    "targetApi": null,
+    "androidNdk": "r29-candidate-not-pinned",
+    "targetApi": 29,
     "compiler": null,
     "linker": null
   },

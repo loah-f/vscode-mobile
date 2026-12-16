@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "releaseState": "unresolved-not-shippable",
+  "target": {
+    "abi": "arm64-v8a",
+    "androidMinApi": 29
+  },
+  "upstream": {
+    "repository": "https://github.com/proot-me/proot",
+    "version": "5.5.0",
+    "commit": "25dc6a3134891f98a79f57ce1c2c1b23ff15cad1"
+  },
+  "androidPatches": {
+    "repository": null,
+    "commit": null,
+    "reviewStatus": "not-reviewed"
+  },
+  "toolchain": {
+    "androidNdk": "29 (candidate only; not approved)",
+    "targetApi": null,
+    "compiler": null,
+    "linker": null
+  },
+  "package": {
+    "fileName": null,
+    "sizeBytes": null,
+    "sha256": null,
+    "files": []
+  },
+  "build": {
+    "workflowRevision": null,
+    "timestamp": null,
+    "reproducible": false
+  },
+  "license": {
+    "spdx": "GPL-2.0-or-later",
+    "noticesReviewed": false
+  }
+}

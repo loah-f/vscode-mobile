@@ -156,10 +156,26 @@ jobs:
       - name: Build PRoot and loader (unpatched upstream experiment)
         run: |
           set -euo pipefail
+          TALLOC_BUILD_DIR="$RUNNER_TEMP/talloc-$TALLOC_VERSION"
+          mapfile -t TALLOC_PC_FILES < <(find "$TALLOC_BUILD_DIR" -type f -name talloc.pc -print)
+          if [[ "${#TALLOC_PC_FILES[@]}" -ne 1 ]]; then
+            echo "Expected exactly one generated talloc.pc; found ${#TALLOC_PC_FILES[@]}."
+            find "$TALLOC_BUILD_DIR" -type f \( -name 'talloc.pc' -o -name 'talloc.h' \) -print
+            exit 1
+          fi
+          TALLOC_PC_DIR="$(dirname "${TALLOC_PC_FILES[0]}")"
+          TALLOC_INCLUDE_FILE="$(find "$TALLOC_BUILD_DIR" -type f -name talloc.h -print -quit)"
+          test -n "$TALLOC_INCLUDE_FILE"
+          TALLOC_INCLUDE_DIR="$(dirname "$TALLOC_INCLUDE_FILE")"
+          export PKG_CONFIG_PATH="$TALLOC_PC_DIR${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          echo "Using talloc metadata: ${TALLOC_PC_FILES[0]}"
+          echo "Using talloc headers: $TALLOC_INCLUDE_DIR"
+          pkg-config --modversion talloc
+          pkg-config --cflags --libs talloc
           cd "$RUNNER_TEMP/proot-src"
           make -C src CC="$CC" \
-            CFLAGS="$OPTFLAGS -DARG_MAX=131072 -I$RUNNER_TEMP/talloc-$TALLOC_VERSION" \
-            LDFLAGS="$OPTLDFLAGS $RUNNER_TEMP/talloc-$TALLOC_VERSION/bin/default/libtalloc.a -Wl,-z,noexecstack" \
+            CFLAGS="$OPTFLAGS -DARG_MAX=131072 -I$TALLOC_INCLUDE_DIR" \
+            LDFLAGS="$OPTLDFLAGS $TALLOC_BUILD_DIR/bin/default/libtalloc.a -Wl,-z,noexecstack" \
             V=1 loader proot
 
       - name: Verify output architecture and collect provenance

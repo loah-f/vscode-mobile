@@ -124,15 +124,18 @@ to the installer gate. Shipping remains blocked.
 ## Automated build (GitHub Actions)
 
 The repository workflow at `.github/workflows/build-ptrace-probes-android-arm64.yml`
-is intentionally `workflow_dispatch` only. It downloads the official Android
-NDK r30 LTS archive, verifies it against the SHA-1 checksum published by
-Google, verifies the exact NDK revision, and builds the four ARM64/API 29
-diagnostic executables. Google's downloads page publishes SHA-1 (not SHA-256)
+runs on manual dispatch and relevant pushes to the feature branch. The
+successful run #3 (commit `dc1729743329d846950ff43e389c755e31164549`)
+downloaded the official Android NDK r30 LTS archive, verified it against the
+SHA-1 checksum published by Google, verified the exact NDK revision, and
+built the four ARM64/API 29 diagnostic executables. Google's downloads page publishes SHA-1 (not SHA-256)
 for this archive; the workflow uses that published value and does not claim
 SHA-256 archive verification. It checks ELF headers, generates SHA-256
 checksums for the resulting probe binaries, and uploads a 14-day diagnostic
 artifact.
 
-A successful CI build proves compilation and ELF architecture only; it does
-not prove that ptrace works on a physical Android device. Device execution,
+The successful run uploaded artifact
+`vscode-mobile-ptrace-probes-arm64-api29` (14-day retention). A successful
+CI build proves compilation and ELF architecture only; it does not prove
+that ptrace works on a physical Android device. Device execution,
 installer-gate integration, and production approval remain separate steps.

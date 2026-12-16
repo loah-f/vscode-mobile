@@ -3,37 +3,116 @@ package com.vscodemobile.dev
 import android.app.Activity
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
- * Developer-only host shell. This screen reports device facts only; it does
- * not execute ptrace probes or install a Linux rootfs.
+ * Developer-only diagnostic host. Native probes are diagnostic only and
+ * never authorize Debian installation.
  */
 class MainActivity : Activity() {
+    private val executor = Executors.newSingleThreadExecutor()
+    private lateinit var output: TextView
+    private lateinit var runButton: Button
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val supportedAbis = Build.SUPPORTED_ABIS.joinToString()
-        val details = """
-            VSCode Mobile
-            Diagnostic host · 0.1.0
+        val header = TextView(this).apply {
+            textSize = 18f
+            text = buildString {
+                appendLine("VSCode Mobile")
+                appendLine("Diagnostic host · 0.2.0")
+                appendLine()
+                appendLine("Android API: ${Build.VERSION.SDK_INT}")
+                appendLine("Android release: ${Build.VERSION.RELEASE}")
+                appendLine("Supported ABIs: ${Build.SUPPORTED_ABIS.joinToString()}")
+                appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+                appendLine("Kernel: ${System.getProperty("os.version") ?: "unknown"}")
+                appendLine()
+                appendLine("Debian runtime: NOT INSTALLED")
+                appendLine("Probe results are diagnostic only.")
+            }
+        }
+        output = TextView(this).apply {
+            textSize = 14f
+            text = "Native ptrace probes: NOT RUN"
+        }
+        runButton = Button(this).apply {
+            text = "Run native diagnostics"
+            setOnClickListener { runDiagnostics() }
+        }
 
-            Android API: ${Build.VERSION.SDK_INT}
-            Android release: ${Build.VERSION.RELEASE}
-            Supported ABIs: $supportedAbis
-            Device: ${Build.MANUFACTURER} ${Build.MODEL}
-            Kernel: ${System.getProperty("os.version") ?: "unknown"}
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.TOP
+            setPadding(32, 40, 32, 32)
+            addView(header)
+            addView(runButton)
+            addView(output)
+        }
+        setContentView(ScrollView(this).apply { addView(content) })
+    }
 
-            Native ptrace probes: NOT RUN
-            Debian runtime: NOT INSTALLED
+    private fun runDiagnostics() {
+        runButton.isEnabled = false
+        output.text = "Running native diagnostics…"
+        executor.execute {
+            val results = listOf(
+                "ptrace_probe" to true,
+                "process_tree_probe" to true,
+                "clone_thread_probe" to true,
+                "seccomp_probe" to false
+            ).map { (name, required) -> runProbe(name, required) }
+            runOnUiThread {
+                output.text = results.joinToString("\n\n")
+                runButton.isEnabled = true
+            }
+        }
+    }
 
-            This is an early diagnostic shell.
-        """.trimIndent()
+    private fun runProbe(name: String, required: Boolean): String {
+        val executable = File(applicationInfo.nativeLibraryDir, "lib$name.so")
+        if (!executable.isFile || !executable.canExecute()) {
+            return "$name: NOT LAUNCHED (binary missing or not executable)"
+        }
 
-        setContentView(TextView(this).apply {
-            text = details
-            textSize = 16f
-            setPadding(32, 48, 32, 32)
-        })
+        return try {
+            val process = ProcessBuilder(executable.absolutePath)
+                .redirectErrorStream(true)
+                .start()
+            val completed = process.waitFor(9, TimeUnit.SECONDS)
+            if (!completed) {
+                process.destroyForcibly()
+                return "$name: TIMED OUT"
+            }
+            val text = process.inputStream.bufferedReader().use { it.readText() }
+                .take(12_000)
+            val exit = process.exitValue()
+            val passed = exit == 0 && text.lineSequence().any {
+                it.contains("\"step\":\"probe\"") &&
+                    it.contains("\"status\":\"pass\"")
+            }
+            val status = when {
+                passed -> "PASS"
+                !required && text.contains("\"status\":\"unsupported\"") ->
+                    "UNSUPPORTED (optional)"
+                else -> "FAIL (exit=$exit)"
+            }
+            "$name: $status\n$text"
+        } catch (error: Exception) {
+            "$name: LAUNCH ERROR (${error.javaClass.simpleName})"
+        }
+    }
+
+    override fun onDestroy() {
+        executor.shutdownNow()
+        super.onDestroy()
     }
 }

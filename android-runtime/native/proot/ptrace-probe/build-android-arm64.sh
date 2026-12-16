@@ -12,7 +12,15 @@ fi
 command -v cmake >/dev/null 2>&1 || { echo "error: CMake 3.22.1+ is required." >&2; exit 2; }
 command -v ninja >/dev/null 2>&1 || { echo "error: Ninja is required." >&2; exit 2; }
 TOOLCHAIN="$NDK/build/cmake/android.toolchain.cmake"
-READELF="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+case "$(uname -s)" in
+  Linux*) HOST_TAG="linux-x86_64" ;;
+  Darwin*)
+    if [[ "$(uname -m)" == "arm64" ]]; then HOST_TAG="darwin-arm64"; else HOST_TAG="darwin-x86_64"; fi
+    ;;
+  MINGW*|MSYS*|CYGWIN*) HOST_TAG="windows-x86_64" ;;
+  *) echo "error: unsupported NDK host: $(uname -s)" >&2; exit 2 ;;
+esac
+READELF="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin/llvm-readelf"
 [[ -f "$TOOLCHAIN" ]] || { echo "error: NDK CMake toolchain not found: $TOOLCHAIN" >&2; exit 2; }
 [[ -x "$READELF" ]] || { echo "error: NDK llvm-readelf not found: $READELF" >&2; exit 2; }
 

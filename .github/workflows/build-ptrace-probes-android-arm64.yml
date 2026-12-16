@@ -11,8 +11,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  NDK_VERSION: r29
+  NDK_VERSION: r30
+  NDK_REVISION: 30.0.16248370
   ANDROID_API_LEVEL: "29"
+  # Google's official NDK downloads page publishes SHA-1 for this archive.
+  NDK_LINUX_SHA1: 5107f898313790e449e87eee2183d9a20602dee9
 
 jobs:
   build:
@@ -23,13 +26,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Validate trusted NDK checksum
-        env:
-          NDK_SHA256: ${{ vars.NDK_R29_LINUX_SHA256 }}
+      - name: Validate pinned official NDK checksum
         run: |
           set -euo pipefail
-          if [[ ! "$NDK_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]; then
-            echo "::error::Configure repository variable NDK_R29_LINUX_SHA256 with the trusted SHA-256 of the official NDK archive."
+          if [[ ! "$NDK_LINUX_SHA1" =~ ^[a-fA-F0-9]{40}$ ]]; then
+            echo "::error::The pinned official NDK SHA-1 is malformed."
             exit 1
           fi
 
@@ -41,8 +42,6 @@ jobs:
           ninja --version
 
       - name: Download and verify official Android NDK
-        env:
-          NDK_SHA256: ${{ vars.NDK_R29_LINUX_SHA256 }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/android-ndk"
@@ -51,10 +50,11 @@ jobs:
           curl --fail --location --retry 3 \
             "https://dl.google.com/android/repository/$archive" \
             --output "$archive"
-          echo "$NDK_SHA256  $archive" | sha256sum --check --strict
+          echo "$NDK_LINUX_SHA1  $archive" | sha1sum --check --strict
           unzip -q "$archive"
           ndk_dir="$RUNNER_TEMP/android-ndk/android-ndk-${NDK_VERSION}"
           test -f "$ndk_dir/build/cmake/android.toolchain.cmake"
+          grep -Eq '^Pkg.Revision *= *${NDK_REVISION}$' "$ndk_dir/source.properties"
           echo "ANDROID_NDK_HOME=$ndk_dir" >> "$GITHUB_ENV"
 
       - name: Build all four native diagnostics
@@ -77,6 +77,8 @@ jobs:
           )
           cat > dist/ptrace-probes/build-info.txt <<EOF
           ndk_version=$NDK_VERSION
+          ndk_revision=$NDK_REVISION
+          ndk_archive_integrity=Google-published-SHA1
           android_api=$ANDROID_API_LEVEL
           abi=arm64-v8a
           host=ubuntu-24.04

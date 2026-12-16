@@ -47,7 +47,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential ca-certificates curl file git make pkg-config python3 unzip
+            build-essential ca-certificates curl file git make pkg-config python3 unzip zip
 
       - name: Download and verify Android NDK
         env:

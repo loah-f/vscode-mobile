@@ -9,8 +9,15 @@ if(NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
   message(FATAL_ERROR "Only the arm64-v8a ABI is supported by this probe harness.")
 endif()
 
-if(CMAKE_SYSTEM_VERSION VERSION_LESS "29")
-  message(FATAL_ERROR "Android API 29 or newer is required.")
+# Validate the NDK platform requested by the build script directly.
+# CMAKE_SYSTEM_VERSION is not consistently populated by all NDK/CMake
+# combinations, so do not use it as the sole API-level source.
+if(NOT ANDROID_PLATFORM MATCHES "^android-([0-9]+)$")
+  message(FATAL_ERROR "ANDROID_PLATFORM must be set explicitly (for example android-29).")
+endif()
+
+if(CMAKE_MATCH_1 LESS 29)
+  message(FATAL_ERROR "Android API 29 or newer is required; got ${ANDROID_PLATFORM}.")
 endif()
 
 set(CMAKE_C_STANDARD 11)

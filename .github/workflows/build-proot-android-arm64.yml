@@ -13,7 +13,10 @@ concurrency:
 env:
   PROOT_COMMIT: 25dc6a3134891f98a79f57ce1c2c1b23ff15cad1
   PROOT_VERSION: 5.5.0
-  NDK_VERSION: r29
+  NDK_VERSION: r30
+  NDK_ARCHIVE: android-ndk-r30-linux.zip
+  NDK_SHA1: 5107f898313790e449e87eee2183d9a20602dee9
+  SAMBA_SIGNING_FINGERPRINT: 81F5E2832BD2545A1897B713AA99442FB680B620
   ANDROID_API: "29"
   TALLOC_VERSION: 2.4.3
   TARGET: aarch64-linux-android
@@ -28,21 +31,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Validate required trusted checksums
-        env:
-          NDK_SHA256: ${{ vars.NDK_R29_LINUX_SHA256 }}
-          TALLOC_SHA256: ${{ vars.TALLOC_243_SHA256 }}
-        run: |
-          set -euo pipefail
-          for pair in "NDK_SHA256:$NDK_SHA256" "TALLOC_SHA256:$TALLOC_SHA256"; do
-            name="${pair%%:*}"
-            value="${pair#*:}"
-            if [[ ! "$value" =~ ^[a-fA-F0-9]{64}$ ]]; then
-              echo "::error::$name must be configured as a trusted 64-character SHA-256 repository variable."
-              exit 1
-            fi
-          done
-
       - name: Install host build dependencies
         run: |
           sudo apt-get update
@@ -50,19 +38,17 @@ jobs:
             build-essential ca-certificates curl file git make pkg-config python3 unzip zip
 
       - name: Download and verify Android NDK
-        env:
-          NDK_SHA256: ${{ vars.NDK_R29_LINUX_SHA256 }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/toolchains"
           cd "$RUNNER_TEMP/toolchains"
-          archive="android-ndk-${NDK_VERSION}-linux.zip"
           curl --fail --location --retry 3 \
-            "https://dl.google.com/android/repository/$archive" \
-            --output "$archive"
-          echo "$NDK_SHA256  $archive" | sha256sum --check --strict
-          unzip -q "$archive"
-          echo "ANDROID_NDK=$RUNNER_TEMP/toolchains/android-ndk-${NDK_VERSION}" >> "$GITHUB_ENV"
+            "https://dl.google.com/android/repository/$NDK_ARCHIVE" \
+            --output "$NDK_ARCHIVE"
+          echo "$NDK_SHA1  $NDK_ARCHIVE" | sha1sum --check --strict
+          sha256sum "$NDK_ARCHIVE" | tee ndk-archive.sha256
+          unzip -q "$NDK_ARCHIVE"
+          echo "ANDROID_NDK=$RUNNER_TEMP/toolchains/android-ndk-r30" >> "$GITHUB_ENV"
 
       - name: Fetch immutable upstream PRoot source
         run: |
@@ -73,17 +59,30 @@ jobs:
           git -C "$RUNNER_TEMP/proot-src" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/proot-src" rev-parse HEAD)" = "$PROOT_COMMIT"
 
-      - name: Download and verify talloc source
-        env:
-          TALLOC_SHA256: ${{ vars.TALLOC_243_SHA256 }}
+      - name: Download and verify talloc source signature
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
           archive="talloc-${TALLOC_VERSION}.tar.gz"
           curl --fail --location --retry 3 \
-            "https://www.samba.org/ftp/talloc/$archive" \
+            "https://download.samba.org/pub/talloc/$archive" \
             --output "$archive"
-          echo "$TALLOC_SHA256  $archive" | sha256sum --check --strict
+          curl --fail --location --retry 3 \
+            "https://download.samba.org/pub/talloc/talloc-${TALLOC_VERSION}.tar.asc" \
+            --output "talloc-${TALLOC_VERSION}.tar.asc"
+          curl --fail --location --retry 3 \
+            "https://www.samba.org/samba/ftp/samba-pubkey.asc" \
+            --output samba-pubkey.asc
+          actual_fingerprint="$(gpg --batch --with-colons --import-options show-only --import samba-pubkey.asc | awk -F: '$1=="fpr" {print toupper($10); exit}')"
+          test "$actual_fingerprint" = "$SAMBA_SIGNING_FINGERPRINT"
+          GNUPGHOME="$RUNNER_TEMP/gnupg" 
+          export GNUPGHOME
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --import samba-pubkey.asc
+          gzip -dc "$archive" > "talloc-${TALLOC_VERSION}.tar"
+          gpg --batch --status-fd 1 --verify "talloc-${TALLOC_VERSION}.tar.asc" "talloc-${TALLOC_VERSION}.tar" 2>&1 | tee talloc-signature.log
+          grep -F "[GNUPG:] VALIDSIG $SAMBA_SIGNING_FINGERPRINT " talloc-signature.log
+          sha256sum "$archive" | tee talloc-source-archive.sha256
           tar --no-same-owner -xzf "$archive"
 
       - name: Configure Android cross-compilation toolchain
@@ -189,7 +188,7 @@ jobs:
               "target": {"abi": "arm64-v8a", "androidApi": int(os.environ["ANDROID_API"])},
               "toolchain": {"ndk": os.environ["NDK_VERSION"],
                             "clang": subprocess.check_output([os.environ["CC"], "--version"], text=True).splitlines()[0]},
-              "dependency": {"tallocVersion": os.environ["TALLOC_VERSION"]},
+              "dependency": {"tallocVersion": os.environ["TALLOC_VERSION"], "sourceArchiveSha256": hashlib.sha256(pathlib.Path(os.environ["RUNNER_TEMP"], "talloc-" + os.environ["TALLOC_VERSION"] + ".tar.gz").read_bytes()).hexdigest()},
               "files": files,
               "builtAtUtc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
           }

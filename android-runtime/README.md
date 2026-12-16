@@ -6,6 +6,8 @@ The existing Code OSS mobile web target remains under `out-mobile/` and is built
 
 The v1 architecture and implementation gates are documented in [Debian Hybrid Installer v1](../docs/architecture/debian-hybrid-installer-v1.md). PRoot source pinning, artifact provenance and release requirements are documented in [PRoot Android artifact policy](PROOT-ARTIFACT-POLICY.md); the current [artifact lock manifest](native/proot/proot-artifact.lock.json) is intentionally unresolved and must not be used to install a binary.
 
+The first native PRoot capability diagnostic is in [ptrace-probe](native/proot/ptrace-probe/README.md). It currently covers only the basic TRACEME/syscall-tracing stage; it is not built or integrated into the runtime gate.
+
 Planned modules:
 
 - `host/`: Kotlin Android host and WebView integration.

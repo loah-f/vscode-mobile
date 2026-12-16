@@ -70,8 +70,10 @@ static void kill_reap_all(void) {
     }
     while (task_count) {
         int status;
-        pid_t got = waitpid(-1, &status, __WALL);
-        if (got > 0) remove_task(got);
+        pid_t tracked = tasks[task_count - 1];
+        pid_t got = waitpid(tracked, &status, __WALL);
+        if (got == tracked || (got < 0 && errno == ECHILD))
+            remove_task(tracked);
         else if (got < 0 && errno == EINTR) continue;
         else break;
     }
@@ -130,8 +132,22 @@ int main(void) {
     int status = 0, initial_seen = 0, clone_events = 0, exits = 0;
 
     while (task_count) {
-        pid_t tid = waitpid(-1, &status, __WALL | WNOHANG);
-        if (tid == 0 || (tid < 0 && errno == EINTR)) {
+        pid_t tid = 0;
+        int wait_error = 0;
+        for (size_t i = 0; i < task_count; ++i) {
+            pid_t candidate = waitpid(tasks[i], &status, __WALL | WNOHANG);
+            if (candidate > 0) { tid = candidate; break; }
+            if (candidate < 0 && errno != EINTR && errno != ECHILD) {
+                wait_error = errno;
+                break;
+            }
+        }
+        if (wait_error != 0) {
+            report("wait_tracked_task", "fail", wait_error, (long)task_count);
+            kill_reap_all();
+            return 6;
+        }
+        if (tid == 0) {
             if (now_ms() >= deadline) {
                 report("clone_thread_timeout", "fail", ETIMEDOUT,
                        (long)task_count);
@@ -142,13 +158,6 @@ int main(void) {
             nanosleep(&pause, NULL);
             continue;
         }
-        if (tid < 0) {
-            int err = errno;
-            report("wait_any_task", "fail", err, (long)task_count);
-            kill_reap_all();
-            return 6;
-        }
-
         if (WIFEXITED(status) || WIFSIGNALED(status)) {
             exits++;
             remove_task(tid);

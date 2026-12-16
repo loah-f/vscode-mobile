@@ -40,8 +40,6 @@ guest code. On a failed wait/resume path it attempts to kill and reap the
 tracee. Device-level review is still required before relying on this cleanup
 for production process trees.
 
-
-
 ## Stage 2: fork/exec process-tree probe
 
 `process_tree_probe.c` is a separate diagnostic executable. It starts a
@@ -49,6 +47,8 @@ TRACEME tracee which forks one child; that child execs the fixed Android
 system shell command `/system/bin/sh -c "exit 0"`. The parent tracer enables
 `PTRACE_O_TRACEFORK`, `PTRACE_O_TRACEEXEC` and `PTRACE_O_TRACEEXIT`,
 tracks the automatically attached child, and waits for both processes.
+The tracee parent intentionally does not call `waitpid()` for that child:
+the ptrace tracer is the sole consumer of the traced tasks' wait statuses.
 
 Built automatically by `./build-android-arm64.sh` as part of the four-target harness.
 
@@ -61,8 +61,6 @@ deadline and attempts to kill/reap tracked tracees on failure.
 Run it as a child of the app process. A device may restrict shell execution
 or ptrace differently from a developer shell; record the exact app context.
 The source has not been compiled or run yet.
-
-
 
 ## Stage 3: clone/thread event probe
 
@@ -81,8 +79,6 @@ This checks one thread-creation path only. It does not cover all clone flag
 combinations, pthread behavior, concurrent thread stress, fork-from-thread,
 or PRoot's full process model. It has a bounded tracer deadline and attempts
 to kill/reap tracked tasks on failure. Run it inside the app process context.
-
-
 
 ## Stage 4: optional seccomp event probe
 

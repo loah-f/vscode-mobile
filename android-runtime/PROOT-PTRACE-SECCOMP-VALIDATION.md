@@ -60,9 +60,12 @@ installer's success decision until it has been validated.
 4. **Syscall tracing:** set `PTRACE_O_TRACESYSGOOD`, resume with
    `PTRACE_SYSCALL`, and confirm entry/exit stops for a harmless syscall.
 5. **Process tree:** trace a child that forks/creates a child process and
-   confirm fork/clone events and wait/reap behavior.
+   confirm fork/clone events and wait/reap behavior. The current
+   `process_tree_probe.c` covers one fork event; `clone_thread_probe.c`
+   covers one `CLONE_THREAD` event.
 6. **Exec transition:** trace a harmless executable transition and confirm
-   the exec event and continued tracing.
+   the exec event and continued tracing. The current `process_tree_probe.c`
+   covers a controlled `/system/bin/sh -c "exit 0"` exec.
 7. **Seccomp availability:** only after steps 1-6 pass, attempt a minimal
    `SECCOMP_RET_TRACE` filter with `PR_SET_NO_NEW_PRIVS` and
    `PR_SET_SECCOMP`; record whether the filter installs and whether the
@@ -117,7 +120,7 @@ No PRoot artifact is approved until:
 ## Current status
 
 - Source inspection: completed for the two pinned references.
-- Native diagnostics: stage 1 basic TRACEME/syscall tracing and stage 2 fork/exec event probes added under `native/proot/ptrace-probe/`.
+- Native diagnostics: stage 1 basic TRACEME/syscall tracing, stage 2 fork/exec event probe, and stage 3 clone/thread event probe added under `native/proot/ptrace-probe/`.
 - Dedicated seccomp diagnostic: not implemented.
 - Native build: not run.
 - Physical Android device tests: not run.

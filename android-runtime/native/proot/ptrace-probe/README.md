@@ -43,6 +43,29 @@ guest code. On a failed wait/resume path it attempts to kill and reap the
 tracee. Device-level review is still required before relying on this cleanup
 for production process trees.
 
+
+
+## Stage 2: fork/exec process-tree probe
+
+`process_tree_probe.c` is a separate diagnostic executable. It starts a
+TRACEME tracee which forks one child; that child execs the fixed Android
+system shell command `/system/bin/sh -c "exit 0"`. The parent tracer enables
+`PTRACE_O_TRACEFORK`, `PTRACE_O_TRACEEXEC` and `PTRACE_O_TRACEEXIT`,
+tracks the automatically attached child, and waits for both processes.
+
+Build with the same NDK compiler command as stage 1, substituting
+`process_tree_probe.c` and output name `process_tree_probe`.
+
+This probe intentionally uses an Android system executable, not a Debian
+guest binary. It verifies Android ptrace event delivery only. It does not
+prove PRoot's full clone behavior, multithreaded tracing, arbitrary exec
+compatibility, or Debian rootfs operation. It has a seven-second monotonic
+deadline and attempts to kill/reap tracked tracees on failure.
+
+Run it as a child of the app process. A device may restrict shell execution
+or ptrace differently from a developer shell; record the exact app context.
+The source has not been compiled or run yet.
+
 ## Remaining stages
 
 - Add explicit fork/clone event tracing and descendant reaping.

@@ -126,7 +126,7 @@ No PRoot artifact is approved until:
 - Source inspection: completed for the two pinned references.
 - Native diagnostics: stages 1-3 cover basic TRACEME/syscall tracing, fork/exec, and clone/thread; stage 4 adds an isolated optional seccomp event probe under `native/proot/ptrace-probe/`.
 - PRoot's production seccomp behavior: not validated; the new probe tests only a minimal getpid filter.
-- Native build: not run.
+- Native build: passed in GitHub Actions run #3 using official NDK r30 LTS; all four binaries compiled and passed ELF64/AArch64 checks. Artifact: `vscode-mobile-ptrace-probes-arm64-api29`. Run: https://github.com/loah-f/vscode-mobile/actions/runs/49896808962.
 - Physical Android device tests: not run.
 - Runtime gate integration: not done; neither diagnostic is wired into the installer.
 - Shipping status: blocked.

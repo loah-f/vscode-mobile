@@ -117,8 +117,9 @@ No PRoot artifact is approved until:
 ## Current status
 
 - Source inspection: completed for the two pinned references.
-- Dedicated ptrace/seccomp diagnostic: not implemented.
+- Native diagnostics: stage 1 basic TRACEME/syscall tracing and stage 2 fork/exec event probes added under `native/proot/ptrace-probe/`.
+- Dedicated seccomp diagnostic: not implemented.
 - Native build: not run.
 - Physical Android device tests: not run.
-- Runtime gate integration: not done.
+- Runtime gate integration: not done; neither diagnostic is wired into the installer.
 - Shipping status: blocked.

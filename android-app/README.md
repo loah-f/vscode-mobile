@@ -27,7 +27,10 @@ gradle -p android-app :app:assembleDebug
 ```
 
 The CI workflow `.github/workflows/android-diagnostic-host.yml` performs
-these commands and uploads the debug APK for 14 days.
+these commands and uploads the debug APK for 14 days. It uses the Android SDK
+preinstalled on the GitHub-hosted Ubuntu runner and installs only the required
+platform/build-tools packages, rather than invoking the deprecated
+`sdkmanager tools` package through an SDK setup action.
 
 ## Scope and limitations
 

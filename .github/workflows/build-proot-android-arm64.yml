@@ -1,0 +1,209 @@
+name: Experimental PRoot Android ARM64 build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proot-android-arm64-build
+  cancel-in-progress: false
+
+env:
+  PROOT_COMMIT: 25dc6a3134891f98a79f57ce1c2c1b23ff15cad1
+  PROOT_VERSION: 5.5.0
+  NDK_VERSION: r29
+  ANDROID_API: "29"
+  TALLOC_VERSION: 2.4.3
+  TARGET: aarch64-linux-android
+
+jobs:
+  build:
+    # Experimental build only. Never publish this artifact as a production release.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out VSCode Mobile
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Validate required trusted checksums
+        env:
+          NDK_SHA256: ${{ vars.NDK_R29_LINUX_SHA256 }}
+          TALLOC_SHA256: ${{ vars.TALLOC_243_SHA256 }}
+        run: |
+          set -euo pipefail
+          for pair in "NDK_SHA256:$NDK_SHA256" "TALLOC_SHA256:$TALLOC_SHA256"; do
+            name="${pair%%:*}"
+            value="${pair#*:}"
+            if [[ ! "$value" =~ ^[a-fA-F0-9]{64}$ ]]; then
+              echo "::error::$name must be configured as a trusted 64-character SHA-256 repository variable."
+              exit 1
+            fi
+          done
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential ca-certificates curl file git make pkg-config python3 unzip
+
+      - name: Download and verify Android NDK
+        env:
+          NDK_SHA256: ${{ vars.NDK_R29_LINUX_SHA256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/toolchains"
+          cd "$RUNNER_TEMP/toolchains"
+          archive="android-ndk-${NDK_VERSION}-linux.zip"
+          curl --fail --location --retry 3 \
+            "https://dl.google.com/android/repository/$archive" \
+            --output "$archive"
+          echo "$NDK_SHA256  $archive" | sha256sum --check --strict
+          unzip -q "$archive"
+          echo "ANDROID_NDK=$RUNNER_TEMP/toolchains/android-ndk-${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Fetch immutable upstream PRoot source
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/proot-src"
+          git -C "$RUNNER_TEMP/proot-src" remote add origin https://github.com/proot-me/proot.git
+          git -C "$RUNNER_TEMP/proot-src" fetch --no-tags --depth=1 origin "$PROOT_COMMIT"
+          git -C "$RUNNER_TEMP/proot-src" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/proot-src" rev-parse HEAD)" = "$PROOT_COMMIT"
+
+      - name: Download and verify talloc source
+        env:
+          TALLOC_SHA256: ${{ vars.TALLOC_243_SHA256 }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive="talloc-${TALLOC_VERSION}.tar.gz"
+          curl --fail --location --retry 3 \
+            "https://www.samba.org/ftp/talloc/$archive" \
+            --output "$archive"
+          echo "$TALLOC_SHA256  $archive" | sha256sum --check --strict
+          tar --no-same-owner -xzf "$archive"
+
+      - name: Configure Android cross-compilation toolchain
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          echo "TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
+          echo "$TOOLCHAIN/bin" >> "$GITHUB_PATH"
+          echo "CC=$TOOLCHAIN/bin/${TARGET}${ANDROID_API}-clang" >> "$GITHUB_ENV"
+          echo "AR=$TOOLCHAIN/bin/llvm-ar" >> "$GITHUB_ENV"
+          echo "RANLIB=$TOOLCHAIN/bin/llvm-ranlib" >> "$GITHUB_ENV"
+          echo "STRIP=$TOOLCHAIN/bin/llvm-strip" >> "$GITHUB_ENV"
+          echo "OBJDUMP=$TOOLCHAIN/bin/llvm-objdump" >> "$GITHUB_ENV"
+          echo "OPTFLAGS=-O2 -fdata-sections -ffunction-sections" >> "$GITHUB_ENV"
+          echo "OPTLDFLAGS=-Wl,--gc-sections" >> "$GITHUB_ENV"
+
+      - name: Build static talloc dependency
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/talloc-$TALLOC_VERSION"
+          cat > cross-answers.txt <<'EOF'
+          Checking uname sysname type: "Linux"
+          Checking uname machine type: "dontcare"
+          Checking uname release type: "dontcare"
+          Checking uname version type: "dontcare"
+          Checking simple C program: OK
+          building library support: OK
+          Checking for large file support: OK
+          Checking for -D_FILE_OFFSET_BITS=64: OK
+          Checking for WORDS_BIGENDIAN: OK
+          Checking for C99 vsnprintf: OK
+          Checking for HAVE_SECURE_MKSTEMP: OK
+          rpath library support: OK
+          -Wl,--version-script support: FAIL
+          Checking correct behavior of strtoll: OK
+          Checking correct behavior of strptime: OK
+          Checking for HAVE_IFACE_GETIFADDRS: OK
+          Checking for HAVE_IFACE_IFCONF: OK
+          Checking for HAVE_IFACE_IFREQ: OK
+          Checking getconf LFS_CFLAGS: OK
+          Checking for large file support without additional flags: OK
+          Checking for working strptime: OK
+          Checking for HAVE_SHARED_MMAP: OK
+          Checking for HAVE_MREMAP: OK
+          Checking for HAVE_INCOHERENT_MMAP: OK
+          Checking getconf large file support flags work: OK
+          EOF
+          CC="$CC" CFLAGS="$OPTFLAGS" LDFLAGS="" \
+            ./configure --cross-compile --cross-answers=cross-answers.txt \
+              --disable-python --disable-rpath
+          make -j"$(nproc)"
+          cd bin/default
+          "$AR" rcs libtalloc.a talloc*.o
+          "$RANLIB" libtalloc.a
+
+      - name: Build PRoot and loader (unpatched upstream experiment)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/proot-src"
+          make -C src CC="$CC" \
+            CFLAGS="$OPTFLAGS -DARG_MAX=131072 -I$RUNNER_TEMP/talloc-$TALLOC_VERSION" \
+            LDFLAGS="$OPTLDFLAGS $RUNNER_TEMP/talloc-$TALLOC_VERSION/bin/default/libtalloc.a -Wl,-z,noexecstack" \
+            V=1 loader proot
+
+      - name: Verify output architecture and collect provenance
+        run: |
+          set -euo pipefail
+          PROOT_DIR="$RUNNER_TEMP/proot-src/src"
+          test -s "$PROOT_DIR/proot"
+          test -s "$PROOT_DIR/loader/loader"
+          mkdir -p dist/proot
+          install -m 0755 "$PROOT_DIR/proot" dist/proot/proot
+          install -m 0755 "$PROOT_DIR/loader/loader" dist/proot/loader
+          if [[ -s "$PROOT_DIR/loader/loader-m32" ]]; then
+            install -m 0755 "$PROOT_DIR/loader/loader-m32" dist/proot/loader-m32
+          fi
+          for binary in dist/proot/*; do
+            file "$binary"
+            "$TOOLCHAIN/bin/llvm-readelf" -h "$binary"
+            "$TOOLCHAIN/bin/llvm-readelf" -h "$binary" | grep -q 'AArch64'
+          done
+          "$TOOLCHAIN/bin/llvm-strip" dist/proot/proot dist/proot/loader
+          (cd dist && find proot -type f -print0 | sort -z | xargs -0 sha256sum > FILES.sha256)
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess, time
+          root = pathlib.Path("dist")
+          files = []
+          for path in sorted((root / "proot").iterdir()):
+              if path.is_file():
+                  data = path.read_bytes()
+                  files.append({"path": str(path.relative_to(root)), "sizeBytes": len(data),
+                                "sha256": hashlib.sha256(data).hexdigest()})
+          manifest = {
+              "schemaVersion": 1,
+              "releaseState": "experimental-not-for-production",
+              "upstream": {"repository": "https://github.com/proot-me/proot",
+                           "version": os.environ["PROOT_VERSION"],
+                           "commit": os.environ["PROOT_COMMIT"]},
+              "androidPatches": {"applied": False, "note": "Unpatched upstream build experiment"},
+              "target": {"abi": "arm64-v8a", "androidApi": int(os.environ["ANDROID_API"])},
+              "toolchain": {"ndk": os.environ["NDK_VERSION"],
+                            "clang": subprocess.check_output([os.environ["CC"], "--version"], text=True).splitlines()[0]},
+              "dependency": {"tallocVersion": os.environ["TALLOC_VERSION"]},
+              "files": files,
+              "builtAtUtc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+          }
+          (root / "proot-artifact-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
+          cd dist
+          zip -X -r proot-android-arm64-experimental.zip proot proot-artifact-manifest.json FILES.sha256
+          sha256sum proot-android-arm64-experimental.zip > proot-android-arm64-experimental.zip.sha256
+
+      - name: Upload experimental artifact
+        uses: actions/upload-artifact@65462800FD760344B1A7B4382951275A0ABB4808
+        with:
+          name: proot-android-arm64-experimental
+          path: |
+            dist/proot-android-arm64-experimental.zip
+            dist/proot-android-arm64-experimental.zip.sha256
+            dist/proot/proot-artifact-manifest.json
+            dist/proot/FILES.sha256
+          if-no-files-found: error
+          retention-days: 14

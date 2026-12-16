@@ -7,7 +7,8 @@ on:
     paths:
       - "android-app/**"
       - "android-runtime/installer-core/**"
-      - "android-runtime/installer-android/**"\n      - "android-runtime/native/proot/ptrace-probe/**"
+      - "android-runtime/installer-android/**"
+      - "android-runtime/native/proot/ptrace-probe/**"
       - ".github/workflows/android-diagnostic-host.yml"
   workflow_dispatch:
 
@@ -52,7 +53,20 @@ jobs:
           yes | sdkmanager --licenses >/dev/null
           sdkmanager "platforms;android-36" "build-tools;35.0.0" "platform-tools" "ndk;30.0.16248370"
 
-      - name: Build and package ARM64 native diagnostics\n        shell: bash\n        run: |\n          set -euo pipefail\n          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"\n          chmod +x android-runtime/native/proot/ptrace-probe/build-android-arm64.sh\n          android-runtime/native/proot/ptrace-probe/build-android-arm64.sh\n          destination="android-app/app/src/main/jniLibs/arm64-v8a"\n          mkdir -p "$destination"\n          for name in ptrace_probe process_tree_probe clone_thread_probe seccomp_probe; do\n            install -m 0755 "android-runtime/native/proot/ptrace-probe/build/android-arm64/$name" "$destination/lib$name.so"\n          done\n\n      - name: Compile Kotlin modules and run core tests
+      - name: Build and package ARM64 native diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+          chmod +x android-runtime/native/proot/ptrace-probe/build-android-arm64.sh
+          android-runtime/native/proot/ptrace-probe/build-android-arm64.sh
+          destination="android-app/app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$destination"
+          for name in ptrace_probe process_tree_probe clone_thread_probe seccomp_probe; do
+            install -m 0755 "android-runtime/native/proot/ptrace-probe/build/android-arm64/$name" "$destination/lib$name.so"
+          done
+
+      - name: Compile Kotlin modules and run core tests
         run: gradle -p android-app :installer-core:test :installer-android:build
 
       - name: Assemble diagnostic debug APK
@@ -62,6 +76,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: vscode-mobile-diagnostic-debug-apk
-          path: |\n            android-app/app/build/outputs/apk/debug/app-debug.apk
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

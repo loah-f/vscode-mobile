@@ -62,7 +62,9 @@ installer's success decision until it has been validated.
 5. **Process tree:** trace a child that forks/creates a child process and
    confirm fork/clone events and wait/reap behavior. The current
    `process_tree_probe.c` covers one fork event; `clone_thread_probe.c`
-   covers one `CLONE_THREAD` event.
+   covers one `CLONE_THREAD` event. Both probes restrict wait/reap operations
+   to explicitly tracked tracee IDs to avoid consuming unrelated host-app
+   child processes.
 6. **Exec transition:** trace a harmless executable transition and confirm
    the exec event and continued tracing. The current `process_tree_probe.c`
    covers a controlled `/system/bin/sh -c "exit 0"` exec.

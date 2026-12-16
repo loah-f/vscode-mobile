@@ -71,7 +71,9 @@ installer's success decision until it has been validated.
 7. **Seccomp availability:** only after steps 1-6 pass, attempt a minimal
    `SECCOMP_RET_TRACE` filter with `PR_SET_NO_NEW_PRIVS` and
    `PR_SET_SECCOMP`; record whether the filter installs and whether the
-   expected ptrace seccomp event is observed.
+   expected ptrace seccomp event is observed. The new `seccomp_probe.c`
+   exercises this isolated path for `getpid`; it does not replace testing
+   PRoot's actual filter.
 8. **Fallback:** repeat the process-tree and exec tests with seccomp disabled.
    This is the required baseline path; the runtime must not depend on seccomp
    acceleration to pass.
@@ -122,8 +124,8 @@ No PRoot artifact is approved until:
 ## Current status
 
 - Source inspection: completed for the two pinned references.
-- Native diagnostics: stage 1 basic TRACEME/syscall tracing, stage 2 fork/exec event probe, and stage 3 clone/thread event probe added under `native/proot/ptrace-probe/`.
-- Dedicated seccomp diagnostic: not implemented.
+- Native diagnostics: stages 1-3 cover basic TRACEME/syscall tracing, fork/exec, and clone/thread; stage 4 adds an isolated optional seccomp event probe under `native/proot/ptrace-probe/`.
+- PRoot's production seccomp behavior: not validated; the new probe tests only a minimal getpid filter.
 - Native build: not run.
 - Physical Android device tests: not run.
 - Runtime gate integration: not done; neither diagnostic is wired into the installer.

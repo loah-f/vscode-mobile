@@ -164,3 +164,25 @@ A successful build only proves that the workflow produced ARM64 ELF files. It
 does not prove runtime compatibility, correct loader behavior, process cleanup,
 or PRoot support on Android devices. The artifact must not be wired into the
 installer or shipped to users until all release gates above pass.
+
+
+## Termux Android source review
+
+A separate source-level comparison is recorded in
+`android-runtime/TERMUX-PROOT-ANDROID-REVIEW.md`.
+
+The comparison pins Termux source to
+`termux/proot@313522956f1b189a231ae26e06b345c323eb8f44` and compares
+it with the upstream v5.5.0 baseline above. It identifies Android-specific
+ashmem/memfd handling, a terminal ioctl workaround, ptrace/seccomp behavior
+for Android kernels, and additional Termux extensions/build options.
+
+No Termux code has been imported. The Termux repository describes itself as
+a separately patched copy that is not synchronized with upstream, so it is
+not safe to treat the entire fork as a drop-in replacement or as a clean
+patch series. Each candidate change requires an isolated rationale and
+Android-focused tests before adoption.
+
+This review is source inspection only: no PRoot compilation or Android
+device validation was performed. The artifact lock remains unresolved and
+non-shippable.

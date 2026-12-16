@@ -5,6 +5,14 @@ if(NOT ANDROID)
   message(FATAL_ERROR "Configure with the Android NDK toolchain.")
 endif()
 
+if(NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+  message(FATAL_ERROR "Only the arm64-v8a ABI is supported by this probe harness.")
+endif()
+
+if(CMAKE_SYSTEM_VERSION VERSION_LESS "29")
+  message(FATAL_ERROR "Android API 29 or newer is required.")
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)

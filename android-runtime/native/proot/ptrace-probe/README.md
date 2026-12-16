@@ -15,19 +15,16 @@ It does **not** test fork/clone event delivery, exec tracing, seccomp,
 PRoot itself, or a Debian rootfs. A passing result is necessary but not
 sufficient for runtime approval.
 
-### Build (manual, not yet wired into Gradle/CMake)
+### Build with the NDK (CMake harness)
 
-From an Android NDK environment, for example:
+A standalone CMake harness builds all four probes for `arm64-v8a` and Android API 29+, with warnings treated as errors. It requires CMake 3.22.1+ and Ninja. Set `ANDROID_NDK_HOME` to the installed NDK and run:
 
 ```sh
-"$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" \
-  -std=c11 -Wall -Wextra -Werror -O2 \
-  ptrace_probe.c -o ptrace_probe
+export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/<installed-version>"
+./build-android-arm64.sh
 ```
 
-The command is a proposed build invocation; it has not been executed in CI.
-The source is ARM64-oriented through the build target, but contains no
-Android SDK or Gradle integration yet.
+The script uses the NDK CMake toolchain and writes outputs to `build/android-arm64/`. This harness is not yet wired into Gradle or the Android app. It has not yet been executed in CI or against an installed NDK in this development session.
 
 ### Run
 
@@ -53,8 +50,7 @@ system shell command `/system/bin/sh -c "exit 0"`. The parent tracer enables
 `PTRACE_O_TRACEFORK`, `PTRACE_O_TRACEEXEC` and `PTRACE_O_TRACEEXIT`,
 tracks the automatically attached child, and waits for both processes.
 
-Build with the same NDK compiler command as stage 1, substituting
-`process_tree_probe.c` and output name `process_tree_probe`.
+Built automatically by `./build-android-arm64.sh` as part of the four-target harness.
 
 This probe intentionally uses an Android system executable, not a Debian
 guest binary. It verifies Android ptrace event delivery only. It does not
@@ -79,8 +75,7 @@ process-tree probes now wait for and reap only TIDs they explicitly track;
 they do not use a catch-all `waitpid(-1)` that could consume an unrelated
 child owned by the host app.
 
-Build with the same NDK command as stage 1, substituting
-`clone_thread_probe.c` and output name `clone_thread_probe`.
+Built automatically by `./build-android-arm64.sh` as part of the four-target harness.
 
 This checks one thread-creation path only. It does not cover all clone flag
 combinations, pthread behavior, concurrent thread stress, fork-from-thread,
@@ -96,8 +91,7 @@ The filter returns `SECCOMP_RET_TRACE` for `getpid` and allows other
 syscalls. The parent requests `PTRACE_O_TRACESECCOMP` and checks for
 `PTRACE_EVENT_SECCOMP`.
 
-Build with the same NDK command as stage 1, substituting
-`seccomp_probe.c` and output name `seccomp_probe`.
+Built automatically by `./build-android-arm64.sh` as part of the four-target harness.
 
 Interpretation:
 

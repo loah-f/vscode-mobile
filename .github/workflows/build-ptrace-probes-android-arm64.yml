@@ -1,0 +1,94 @@
+name: Build Android ARM64 ptrace diagnostics
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-arm64-ptrace-diagnostics
+  cancel-in-progress: false
+
+env:
+  NDK_VERSION: r29
+  ANDROID_API_LEVEL: "29"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out VSCode Mobile
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Validate trusted NDK checksum
+        env:
+          NDK_SHA256: ${{ vars.NDK_R29_LINUX_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$NDK_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]; then
+            echo "::error::Configure repository variable NDK_R29_LINUX_SHA256 with the trusted SHA-256 of the official NDK archive."
+            exit 1
+          fi
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends cmake ninja-build unzip ca-certificates curl
+          cmake --version
+          ninja --version
+
+      - name: Download and verify official Android NDK
+        env:
+          NDK_SHA256: ${{ vars.NDK_R29_LINUX_SHA256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/android-ndk"
+          cd "$RUNNER_TEMP/android-ndk"
+          archive="android-ndk-${NDK_VERSION}-linux.zip"
+          curl --fail --location --retry 3 \
+            "https://dl.google.com/android/repository/$archive" \
+            --output "$archive"
+          echo "$NDK_SHA256  $archive" | sha256sum --check --strict
+          unzip -q "$archive"
+          ndk_dir="$RUNNER_TEMP/android-ndk/android-ndk-${NDK_VERSION}"
+          test -f "$ndk_dir/build/cmake/android.toolchain.cmake"
+          echo "ANDROID_NDK_HOME=$ndk_dir" >> "$GITHUB_ENV"
+
+      - name: Build all four native diagnostics
+        run: |
+          set -euo pipefail
+          chmod +x android-runtime/native/proot/ptrace-probe/build-android-arm64.sh
+          android-runtime/native/proot/ptrace-probe/build-android-arm64.sh
+
+      - name: Generate checksums and build metadata
+        run: |
+          set -euo pipefail
+          build_dir="android-runtime/native/proot/ptrace-probe/build/android-arm64"
+          mkdir -p dist/ptrace-probes
+          for name in ptrace_probe process_tree_probe clone_thread_probe seccomp_probe; do
+            install -m 0755 "$build_dir/$name" "dist/ptrace-probes/$name"
+          done
+          (
+            cd dist/ptrace-probes
+            sha256sum ptrace_probe process_tree_probe clone_thread_probe seccomp_probe > SHA256SUMS
+          )
+          cat > dist/ptrace-probes/build-info.txt <<EOF
+          ndk_version=$NDK_VERSION
+          android_api=$ANDROID_API_LEVEL
+          abi=arm64-v8a
+          host=ubuntu-24.04
+          validation=ELF64-and-AArch64-header-checked
+          device_execution=not-performed
+          release_state=diagnostic-only-not-for-production
+          EOF
+
+      - name: Upload diagnostic build artifacts
+        uses: actions/upload-artifact@65462800FD760344B1A7B4382951275A0ABB4808
+        with:
+          name: vscode-mobile-ptrace-probes-arm64-api29
+          path: dist/ptrace-probes/
+          if-no-files-found: error
+          retention-days: 14

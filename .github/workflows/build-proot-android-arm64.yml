@@ -35,7 +35,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential ca-certificates curl file git make pkg-config python3 unzip zip
+            build-essential ca-certificates curl file git gnupg make pkg-config python3 unzip zip
 
       - name: Download and verify Android NDK
         run: |
@@ -75,7 +75,7 @@ jobs:
             --output samba-pubkey.asc
           actual_fingerprint="$(gpg --batch --with-colons --import-options show-only --import samba-pubkey.asc | awk -F: '$1=="fpr" {print toupper($10); exit}')"
           test "$actual_fingerprint" = "$SAMBA_SIGNING_FINGERPRINT"
-          GNUPGHOME="$RUNNER_TEMP/gnupg" 
+          GNUPGHOME="$RUNNER_TEMP/gnupg"
           export GNUPGHOME
           mkdir -m 700 "$GNUPGHOME"
           gpg --batch --import samba-pubkey.asc

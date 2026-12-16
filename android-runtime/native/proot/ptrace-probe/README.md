@@ -1,0 +1,59 @@
+# Native PRoot capability probe
+
+## Stage 1: basic ptrace
+
+`ptrace_probe.c` is a deliberately small diagnostic for the Android app
+process context. It tests only:
+
+1. child `PTRACE_TRACEME`;
+2. the child's initial `SIGSTOP`;
+3. parent `PTRACE_SETOPTIONS(PTRACE_O_TRACESYSGOOD)`;
+4. parent `PTRACE_SYSCALL` and at least one syscall entry/exit stop pair;
+5. a bounded wait and child cleanup on failure.
+
+It does **not** test fork/clone event delivery, exec tracing, seccomp,
+PRoot itself, or a Debian rootfs. A passing result is necessary but not
+sufficient for runtime approval.
+
+### Build (manual, not yet wired into Gradle/CMake)
+
+From an Android NDK environment, for example:
+
+```sh
+"$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" \
+  -std=c11 -Wall -Wextra -Werror -O2 \
+  ptrace_probe.c -o ptrace_probe
+```
+
+The command is a proposed build invocation; it has not been executed in CI.
+The source is ARM64-oriented through the build target, but contains no
+Android SDK or Gradle integration yet.
+
+### Run
+
+Run only as a diagnostic child of the VSCode Mobile app process, not from
+an unrelated shell if the goal is to measure the app's actual restrictions.
+Capture stdout, stderr, exit code, Android API level, ABI, target SDK and
+kernel release. The output is one JSON object per line. A nonzero exit code
+or any `status=fail` means the baseline failed. Never treat missing output
+or a timeout as success.
+
+The probe uses a five-second monotonic deadline. It does not execute arbitrary
+guest code. On a failed wait/resume path it attempts to kill and reap the
+tracee. Device-level review is still required before relying on this cleanup
+for production process trees.
+
+## Remaining stages
+
+- Add explicit fork/clone event tracing and descendant reaping.
+- Add exec-event validation using a controlled probe executable.
+- Add isolated seccomp filter/event test; seccomp remains optional.
+- Integrate the probe result with `RuntimeProbeGate`.
+- Run on physical Android 10/API 29+ ARM64 devices and current Android
+  versions from at least two vendors where possible.
+- Run PRoot and Debian guest smoke tests on-device.
+
+## Status
+
+Source added for review. Not compiled, not run on Android, and not connected
+to the installer gate. Shipping remains blocked.

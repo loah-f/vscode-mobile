@@ -123,3 +123,44 @@ The workflow is therefore a technical reference, not an artifact source to
 consume. Our implementation should pin source and actions, raise the target
 API to the project's supported baseline, verify toolchain/dependency inputs,
 and publish provenance alongside the binary package.
+
+
+## Experimental build workflow added
+
+The repository now contains
+`.github/workflows/build-proot-android-arm64.yml`. It is a manual,
+non-release experiment that:
+
+- fetches the immutable upstream PRoot commit recorded above;
+- targets `arm64-v8a` with Android API 29;
+- builds talloc and then PRoot/loader using an Android NDK cross-toolchain;
+- verifies downloaded NDK and talloc archives against required SHA-256 values;
+- checks the ELF machine type of the main PRoot and loader binaries;
+- creates a package manifest and SHA-256 inventory; and
+- uploads a short-lived GitHub Actions artifact, never a GitHub Release.
+
+### Required repository variables
+
+Before manually running the workflow, maintainers must configure:
+
+- `NDK_R29_LINUX_SHA256`: independently verified SHA-256 of Google's
+  `android-ndk-r29-linux.zip` archive;
+- `TALLOC_243_SHA256`: independently verified SHA-256 of Samba's
+  `talloc-2.4.3.tar.gz` archive.
+
+The workflow fails closed if either variable is absent or malformed. Do not
+copy hashes from untrusted mirrors or from an artifact's own manifest.
+
+### Known limitations
+
+This workflow is an initial build experiment, not a reproducible production
+pipeline. It uses a GitHub-hosted Ubuntu runner, does not yet pin the runner
+image by digest, and deliberately starts with unpatched upstream PRoot. It may
+fail until Android-specific source changes are identified and reviewed. The
+NDK archive URL/version and the talloc release archive must be checked against
+the official vendor release metadata before use.
+
+A successful build only proves that the workflow produced ARM64 ELF files. It
+does not prove runtime compatibility, correct loader behavior, process cleanup,
+or PRoot support on Android devices. The artifact must not be wired into the
+installer or shipped to users until all release gates above pass.

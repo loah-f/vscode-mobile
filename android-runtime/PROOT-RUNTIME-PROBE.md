@@ -8,9 +8,9 @@ rootfs on the target device before the installer is allowed to proceed.
 
 ## Probe command contract
 
-The Android/native adapter should invoke PRoot with an argument array (never a
+The Android/native adapter invokes PRoot with an argument array (never a
 shell-interpolated host command), using the staged rootfs and its shell. The
-logical guest command should:
+logical guest command must:
 
 1. verify that `/bin/sh` exists and is executable;
 2. run that shell;
@@ -18,29 +18,39 @@ logical guest command should:
 4. exit with status zero.
 
 The policy accepts the probe only when the process launched, did not time out,
-returned exit code zero, and emitted the expected marker. A zero exit code by
-itself is insufficient.
+returned exit code zero, and emitted the expected marker. A zero exit code
+by itself is insufficient.
 
-## Adapter requirements
+## Process runner added
 
-- Use the pinned PRoot build matching `arm64-v8a`; verify its packaged digest.
-- Resolve executable placement based on Android packaging rules. Do not assume
-  arbitrary app data directories permit execution.
-- Enforce a short timeout (default 10 seconds; hard maximum 30 seconds).
+`installer-android/ProotProbeRunner.kt` now provides a first process-runner
+implementation. It:
+
+- accepts the exact PRoot executable and staged rootfs paths from its caller;
+- validates that the executable and rootfs shell are present;
+- passes arguments directly through `ProcessBuilder`, without a host shell;
+- merges stderr into stdout and drains output while enforcing a character cap;
+- enforces a configurable timeout (10 seconds by default; 30 seconds maximum);
+- terminates the PRoot process on timeout and returns a structured execution
+  result for `RuntimeProbePolicy` to evaluate.
+
+This is adapter source code, not yet an Android-integrated or device-verified
+implementation. It has not been compiled in this repository.
+
+## Remaining Android integration requirements
+
+- Package and pin a PRoot executable matching `arm64-v8a`; verify its digest.
+- Resolve an executable location supported by Android packaging rules. Do not
+  assume arbitrary app data directories permit execution.
+- Confirm how the packaged executable obtains required native libraries.
+- Connect this runner to the Android host and pass its result through
+  `RuntimeProbePolicy`. Installation must remain disabled unless the result is
+  `PASSED`.
+- On timeout, this first runner terminates the PRoot process. The Android/native
+  integration must verify whether guest descendants are also stopped on each
+  supported device; if not, use a process-group/native supervisor strategy.
 - Bound captured output, sanitize diagnostics, and avoid logging environment
   secrets or full user paths.
-- On timeout, terminate the process and descendants where possible, then
-  return a timeout result; never reinterpret timeout as success.
-- Keep PRoot arguments as a list and avoid constructing a host shell command.
-- Record launch errors, non-zero exit, timeout and marker mismatch separately.
-- Do not enable installation unless the probe result is `PASSED`.
-
-## Core implementation
-
-`RuntimeProbePolicy` is platform-neutral and evaluates a structured execution
-result. It does not itself spawn processes and does not prove device support.
-The Android host/native adapter that performs the actual invocation has not
-been implemented yet.
 
 ## Security and scope
 

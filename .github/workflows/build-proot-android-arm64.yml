@@ -175,6 +175,8 @@ jobs:
           cd "$RUNNER_TEMP/proot-src"
           make -C src CC="$CC" \
             STRIP="$TOOLCHAIN/bin/llvm-strip" \
+            OBJDUMP="$TOOLCHAIN/bin/llvm-objdump" \
+            OBJCOPY="$TOOLCHAIN/bin/llvm-objcopy" \
             CFLAGS="$OPTFLAGS -DARG_MAX=131072 -I$TALLOC_INCLUDE_DIR" \
             LDFLAGS="$OPTLDFLAGS $TALLOC_BUILD_DIR/bin/default/libtalloc.a -Wl,-z,noexecstack" \
             V=1 loader proot

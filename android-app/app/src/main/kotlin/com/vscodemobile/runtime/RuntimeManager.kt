@@ -127,6 +127,11 @@ class RuntimeManager(
 
         if (shouldStop) {
             created.stop()
+            synchronized(lock) {
+                if (state == RuntimeState.STOPPING) {
+                    updateStateLocked(RuntimeState.STOPPED)
+                }
+            }
         }
     }
 

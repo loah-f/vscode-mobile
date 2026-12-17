@@ -71,9 +71,12 @@ jobs:
           curl --fail --location --retry 3 \
             "https://download.samba.org/pub/talloc/talloc-${TALLOC_VERSION}.tar.asc" \
             --output "talloc-${TALLOC_VERSION}.tar.asc"
+          # Use Samba's canonical FTP mirror path for its published key bundle.
           curl --fail --location --retry 3 \
-            "https://www.samba.org/samba/ftp/samba-pubkey.asc" \
+            "https://ftp.samba.org/pub/samba/samba-pubkey.asc" \
             --output samba-pubkey.asc
+          # Fail clearly if a redirect or error page is returned instead of an armored key.
+          grep -q -- '-----BEGIN PGP PUBLIC KEY BLOCK-----' samba-pubkey.asc
           GNUPGHOME="$RUNNER_TEMP/gnupg"
           export GNUPGHOME
           mkdir -m 700 "$GNUPGHOME"

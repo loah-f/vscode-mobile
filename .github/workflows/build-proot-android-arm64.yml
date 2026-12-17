@@ -51,7 +51,7 @@ jobs:
           unzip -q "$NDK_ARCHIVE"
           echo "ANDROID_NDK=$RUNNER_TEMP/toolchains/android-ndk-r30" >> "$GITHUB_ENV"
 
-      - name: Fetch immutable upstream PRoot source
+      - name: Fetch immutable Termux PRoot source
         run: |
           set -euo pipefail
           git init "$RUNNER_TEMP/proot-src"
@@ -180,7 +180,7 @@ jobs:
             OBJCOPY="$TOOLCHAIN/bin/llvm-objcopy" \
             CFLAGS="$OPTFLAGS -DARG_MAX=131072 -I$TALLOC_INCLUDE_DIR" \
             LDFLAGS="$OPTLDFLAGS $TALLOC_BUILD_DIR/bin/default/libtalloc.a -Wl,-z,noexecstack" \
-            V=1 loader proot
+            V=1 loader/loader proot
 
       - name: Verify output architecture and collect provenance
         run: |

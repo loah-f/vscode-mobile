@@ -173,7 +173,7 @@ jobs:
           pkg-config --modversion talloc
           pkg-config --cflags --libs talloc
           cd "$RUNNER_TEMP/proot-src"
-          make -C src CC="$CC" \
+          make -C src CC="$CC" WITHOUT_PYTHON=1 \
             STRIP="$TOOLCHAIN/bin/llvm-strip" \
             OBJDUMP="$TOOLCHAIN/bin/llvm-objdump" \
             OBJCOPY="$TOOLCHAIN/bin/llvm-objcopy" \

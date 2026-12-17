@@ -1,0 +1,7 @@
+*** Begin Patch
+*** Update File: src/extension/ashmem_memfd/ashmem_memfd.c
+@@
+ #include <stdlib.h>
++#include <string.h>
+ #include <signal.h>
+*** End Patch

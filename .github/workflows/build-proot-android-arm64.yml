@@ -72,7 +72,7 @@ jobs:
             "https://download.samba.org/pub/talloc/talloc-${TALLOC_VERSION}.tar.asc" \
             --output "talloc-${TALLOC_VERSION}.tar.asc"
           curl --fail --location --retry 3 \
-            "https://download.samba.org/pub/samba/samba-pubkey.asc" \
+            "https://www.samba.org/samba/ftp/samba-pubkey.asc" \
             --output samba-pubkey.asc
           GNUPGHOME="$RUNNER_TEMP/gnupg"
           export GNUPGHOME

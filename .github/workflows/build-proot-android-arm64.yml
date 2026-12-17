@@ -60,6 +60,199 @@ jobs:
           git -C "$RUNNER_TEMP/proot-src" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/proot-src" rev-parse HEAD)" = "$PROOT_COMMIT"
 
+      - name: Apply Android build compatibility patch
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/proot-src"
+          patch --forward --strip=1 < "$GITHUB_WORKSPACE/patches/termux-proot-ashmem-string-header.patch"
+          grep -q '^#include <string.h>
+      - name: Download and verify talloc source signature
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive="talloc-${TALLOC_VERSION}.tar.gz"
+          curl --fail --location --retry 3 \
+            "https://download.samba.org/pub/talloc/$archive" \
+            --output "$archive"
+          curl --fail --location --retry 3 \
+            "https://download.samba.org/pub/talloc/talloc-${TALLOC_VERSION}.tar.asc" \
+            --output "talloc-${TALLOC_VERSION}.tar.asc"
+          # Fetch the signing key by its full, independently pinned fingerprint.
+          # The keyserver response is untrusted until GPG confirms that fingerprint.
+          curl --fail --location --retry 3 \
+            "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x${TALLOC_SIGNING_FINGERPRINT}" \
+            --output talloc-signing-key.asc
+          grep -q -- '-----BEGIN PGP PUBLIC KEY BLOCK-----' talloc-signing-key.asc
+          GNUPGHOME="$RUNNER_TEMP/gnupg"
+          export GNUPGHOME
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --with-colons --show-keys talloc-signing-key.asc \
+            > talloc-signing-key-fingerprints.txt
+          awk -F: -v want="$TALLOC_SIGNING_FINGERPRINT" '
+            $1 == "fpr" && toupper($10) == want { found = 1 }
+            END { exit !found }
+          ' talloc-signing-key-fingerprints.txt
+          gpg --batch --import talloc-signing-key.asc
+          gzip -dc "$archive" > "talloc-${TALLOC_VERSION}.tar"
+          gpg --batch --status-fd 1 --verify "talloc-${TALLOC_VERSION}.tar.asc" "talloc-${TALLOC_VERSION}.tar" \
+            > talloc-signature.status 2> talloc-signature.log
+          cat talloc-signature.log
+          # VALIDSIG field 3 is the actual signing key (which may be a
+          # subkey); the final field is its primary-key fingerprint.
+          # Trust only signatures rooted in the pinned primary key.
+          awk -v want="$TALLOC_SIGNING_FINGERPRINT" '
+            $1 == "[GNUPG:]" && $2 == "VALIDSIG" &&
+              toupper($NF) == want { valid = 1 }
+            END { exit !valid }
+          ' talloc-signature.status
+          sha256sum "$archive" | tee talloc-source-archive.sha256
+          tar --no-same-owner -xzf "$archive"
+
+      - name: Configure Android cross-compilation toolchain
+        run: |
+          set -euo pipefail
+          TOOLCHAIN="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          echo "TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
+          echo "$TOOLCHAIN/bin" >> "$GITHUB_PATH"
+          echo "CC=$TOOLCHAIN/bin/${TARGET}${ANDROID_API}-clang" >> "$GITHUB_ENV"
+          echo "AR=$TOOLCHAIN/bin/llvm-ar" >> "$GITHUB_ENV"
+          echo "RANLIB=$TOOLCHAIN/bin/llvm-ranlib" >> "$GITHUB_ENV"
+          echo "STRIP=$TOOLCHAIN/bin/llvm-strip" >> "$GITHUB_ENV"
+          echo "OBJDUMP=$TOOLCHAIN/bin/llvm-objdump" >> "$GITHUB_ENV"
+          echo "OPTFLAGS=-O2 -fdata-sections -ffunction-sections" >> "$GITHUB_ENV"
+          echo "OPTLDFLAGS=-Wl,--gc-sections" >> "$GITHUB_ENV"
+
+      - name: Build static talloc dependency
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/talloc-$TALLOC_VERSION"
+          cat > cross-answers.txt <<'EOF'
+          Checking uname sysname type: "Linux"
+          Checking uname machine type: "dontcare"
+          Checking uname release type: "dontcare"
+          Checking uname version type: "dontcare"
+          Checking simple C program: OK
+          building library support: OK
+          Checking for large file support: OK
+          Checking for -D_FILE_OFFSET_BITS=64: OK
+          Checking for WORDS_BIGENDIAN: OK
+          Checking for C99 vsnprintf: OK
+          Checking for HAVE_SECURE_MKSTEMP: OK
+          rpath library support: OK
+          -Wl,--version-script support: FAIL
+          Checking correct behavior of strtoll: OK
+          Checking correct behavior of strptime: OK
+          Checking for HAVE_IFACE_GETIFADDRS: OK
+          Checking for HAVE_IFACE_IFCONF: OK
+          Checking for HAVE_IFACE_IFREQ: OK
+          Checking getconf LFS_CFLAGS: OK
+          Checking for large file support without additional flags: OK
+          Checking for working strptime: OK
+          Checking for HAVE_SHARED_MMAP: OK
+          Checking for HAVE_MREMAP: OK
+          Checking for HAVE_INCOHERENT_MMAP: OK
+          Checking getconf large file support flags work: OK
+          EOF
+          CC="$CC" CFLAGS="$OPTFLAGS" LDFLAGS="" \
+            ./configure --cross-compile --cross-answers=cross-answers.txt \
+              --disable-python --disable-rpath
+          make -j"$(nproc)"
+          cd bin/default
+          "$AR" rcs libtalloc.a talloc*.o
+          "$RANLIB" libtalloc.a
+
+      - name: Build Termux-patched PRoot and loader (experimental)
+        run: |
+          set -euo pipefail
+          TALLOC_BUILD_DIR="$RUNNER_TEMP/talloc-$TALLOC_VERSION"
+          mapfile -t TALLOC_PC_FILES < <(find "$TALLOC_BUILD_DIR" -type f -name talloc.pc -print)
+          if [[ "${#TALLOC_PC_FILES[@]}" -ne 1 ]]; then
+            echo "Expected exactly one generated talloc.pc; found ${#TALLOC_PC_FILES[@]}."
+            find "$TALLOC_BUILD_DIR" -type f \( -name 'talloc.pc' -o -name 'talloc.h' \) -print
+            exit 1
+          fi
+          TALLOC_PC_DIR="$(dirname "${TALLOC_PC_FILES[0]}")"
+          TALLOC_INCLUDE_FILE="$(find "$TALLOC_BUILD_DIR" -type f -name talloc.h -print -quit)"
+          test -n "$TALLOC_INCLUDE_FILE"
+          TALLOC_INCLUDE_DIR="$(dirname "$TALLOC_INCLUDE_FILE")"
+          export PKG_CONFIG_PATH="$TALLOC_PC_DIR${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          echo "Using talloc metadata: ${TALLOC_PC_FILES[0]}"
+          echo "Using talloc headers: $TALLOC_INCLUDE_DIR"
+          pkg-config --modversion talloc
+          pkg-config --cflags --libs talloc
+          cd "$RUNNER_TEMP/proot-src"
+          make -C src CC="$CC" WITHOUT_PYTHON=1 \
+            STRIP="$TOOLCHAIN/bin/llvm-strip" \
+            OBJDUMP="$TOOLCHAIN/bin/llvm-objdump" \
+            OBJCOPY="$TOOLCHAIN/bin/llvm-objcopy" \
+            CFLAGS="$OPTFLAGS -DARG_MAX=131072 -I$TALLOC_INCLUDE_DIR" \
+            LDFLAGS="$OPTLDFLAGS $TALLOC_BUILD_DIR/bin/default/libtalloc.a -Wl,-z,noexecstack" \
+            V=1 loader/loader proot
+
+      - name: Verify output architecture and collect provenance
+        run: |
+          set -euo pipefail
+          PROOT_DIR="$RUNNER_TEMP/proot-src/src"
+          test -s "$PROOT_DIR/proot"
+          test -s "$PROOT_DIR/loader/loader"
+          mkdir -p dist/proot
+          install -m 0755 "$PROOT_DIR/proot" dist/proot/proot
+          install -m 0755 "$PROOT_DIR/loader/loader" dist/proot/loader
+          if [[ -s "$PROOT_DIR/loader/loader-m32" ]]; then
+            install -m 0755 "$PROOT_DIR/loader/loader-m32" dist/proot/loader-m32
+          fi
+          for binary in dist/proot/proot dist/proot/loader; do
+            file "$binary"
+            "$TOOLCHAIN/bin/llvm-readelf" -h "$binary" | tee /dev/stderr | grep -q 'AArch64'
+          done
+          if [[ -f dist/proot/loader-m32 ]]; then
+            file dist/proot/loader-m32
+            "$TOOLCHAIN/bin/llvm-readelf" -h dist/proot/loader-m32
+          fi
+          "$TOOLCHAIN/bin/llvm-strip" dist/proot/proot dist/proot/loader
+          (cd dist && find proot -type f -print0 | sort -z | xargs -0 sha256sum > FILES.sha256)
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess, time
+          root = pathlib.Path("dist")
+          files = []
+          for path in sorted((root / "proot").iterdir()):
+              if path.is_file():
+                  data = path.read_bytes()
+                  files.append({"path": str(path.relative_to(root)), "sizeBytes": len(data),
+                                "sha256": hashlib.sha256(data).hexdigest()})
+          manifest = {
+              "schemaVersion": 1,
+              "releaseState": "experimental-not-for-production",
+              "upstream": {"repository": os.environ["PROOT_REPOSITORY"],
+                           "version": os.environ["PROOT_VERSION"],
+                           "commit": os.environ["PROOT_COMMIT"]},
+              "androidPatches": {"applied": True, "source": "termux/proot", "note": "Termux-maintained Android compatibility changes; device validation pending"},
+              "target": {"abi": "arm64-v8a", "androidApi": int(os.environ["ANDROID_API"])},
+              "toolchain": {"ndk": os.environ["NDK_VERSION"],
+                            "clang": subprocess.check_output([os.environ["CC"], "--version"], text=True).splitlines()[0]},
+              "dependency": {"tallocVersion": os.environ["TALLOC_VERSION"], "sourceArchiveSha256": hashlib.sha256(pathlib.Path(os.environ["RUNNER_TEMP"], "talloc-" + os.environ["TALLOC_VERSION"] + ".tar.gz").read_bytes()).hexdigest()},
+              "files": files,
+              "builtAtUtc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+          }
+          (root / "proot-artifact-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
+          cd dist
+          zip -X -r proot-android-arm64-termux-experimental.zip proot proot-artifact-manifest.json FILES.sha256
+          sha256sum proot-android-arm64-termux-experimental.zip > proot-android-arm64-termux-experimental.zip.sha256
+
+      - name: Upload experimental artifact
+        uses: actions/upload-artifact@65462800FD760344B1A7B4382951275A0ABB4808
+        with:
+          name: proot-android-arm64-termux-experimental
+          path: |
+            dist/proot-android-arm64-termux-experimental.zip
+            dist/proot-android-arm64-termux-experimental.zip.sha256
+            dist/proot-artifact-manifest.json
+            dist/FILES.sha256
+          if-no-files-found: error
+          retention-days: 14
+ src/extension/ashmem_memfd/ashmem_memfd.c
+
       - name: Download and verify talloc source signature
         run: |
           set -euo pipefail

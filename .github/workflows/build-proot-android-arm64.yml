@@ -236,10 +236,10 @@ jobs:
       - name: Upload experimental artifact
         uses: actions/upload-artifact@65462800FD760344B1A7B4382951275A0ABB4808
         with:
-          name: proot-android-arm64-experimental
+          name: proot-android-arm64-termux-experimental
           path: |
-            dist/proot-android-arm64-experimental.zip
-            dist/proot-android-arm64-experimental.zip.sha256
+            dist/proot-android-arm64-termux-experimental.zip
+            dist/proot-android-arm64-termux-experimental.zip.sha256
             dist/proot-artifact-manifest.json
             dist/FILES.sha256
           if-no-files-found: error

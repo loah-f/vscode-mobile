@@ -65,7 +65,7 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/proot-src"
           patch --forward --strip=1 < "$GITHUB_WORKSPACE/patches/termux-proot-ashmem-string-header.patch"
-          grep -q '^#include <string.h>
+          grep -Fq '#include <string.h>' src/extension/ashmem_memfd/ashmem_memfd.c
       - name: Download and verify talloc source signature
         run: |
           set -euo pipefail

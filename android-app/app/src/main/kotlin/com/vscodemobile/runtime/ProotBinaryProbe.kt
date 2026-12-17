@@ -2,6 +2,7 @@ package com.vscodemobile.runtime
 
 import android.content.Context
 import android.os.Build
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
@@ -87,8 +88,18 @@ object ProotBinaryProbe {
 
     private fun readBounded(process: Process): String {
         return try {
-            val bytes = process.inputStream.use { it.readNBytes(MAX_OUTPUT_BYTES) }
-            String(bytes, StandardCharsets.UTF_8).trim()
+            val output = ByteArrayOutputStream()
+            process.inputStream.use { input ->
+                val buffer = ByteArray(2048)
+                var total = 0
+                while (total < MAX_OUTPUT_BYTES) {
+                    val count = input.read(buffer, 0, minOf(buffer.size, MAX_OUTPUT_BYTES - total))
+                    if (count <= 0) break
+                    output.write(buffer, 0, count)
+                    total += count
+                }
+            }
+            String(output.toByteArray(), StandardCharsets.UTF_8).trim()
         } catch (_: Exception) {
             ""
         }

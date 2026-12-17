@@ -22,6 +22,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += setOf("**/libproot.so", "**/libloader.so")
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"

@@ -71,34 +71,32 @@ jobs:
           curl --fail --location --retry 3 \
             "https://download.samba.org/pub/talloc/talloc-${TALLOC_VERSION}.tar.asc" \
             --output "talloc-${TALLOC_VERSION}.tar.asc"
-          # Use Samba's canonical FTP mirror path for its published key bundle.
+          # Fetch the signing key by its full, independently pinned fingerprint.
+          # The keyserver response is untrusted until GPG confirms that fingerprint.
           curl --fail --location --retry 3 \
-            "https://ftp.samba.org/pub/samba/samba-pubkey.asc" \
-            --output samba-pubkey.asc
-          # Fail clearly if a redirect or error page is returned instead of an armored key.
-          grep -q -- '-----BEGIN PGP PUBLIC KEY BLOCK-----' samba-pubkey.asc
+            "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x${TALLOC_SIGNING_FINGERPRINT}" \
+            --output talloc-signing-key.asc
+          grep -q -- '-----BEGIN PGP PUBLIC KEY BLOCK-----' talloc-signing-key.asc
           GNUPGHOME="$RUNNER_TEMP/gnupg"
           export GNUPGHOME
           mkdir -m 700 "$GNUPGHOME"
-          # The official Samba key bundle contains multiple keys. Pin the
-          # Talloc signing key explicitly instead of assuming the first key
-          # in the bundle signed this release.
-          gpg --batch --with-colons --import-options show-only --import samba-pubkey.asc \
-            > samba-pubkey-fingerprints.txt
+          gpg --batch --with-colons --show-keys talloc-signing-key.asc \
+            > talloc-signing-key-fingerprints.txt
           awk -F: -v want="$TALLOC_SIGNING_FINGERPRINT" '
             $1 == "fpr" && toupper($10) == want { found = 1 }
             END { exit !found }
-          ' samba-pubkey-fingerprints.txt
-          gpg --batch --import samba-pubkey.asc
+          ' talloc-signing-key-fingerprints.txt
+          gpg --batch --import talloc-signing-key.asc
           gzip -dc "$archive" > "talloc-${TALLOC_VERSION}.tar"
           gpg --batch --status-fd 1 --verify "talloc-${TALLOC_VERSION}.tar.asc" "talloc-${TALLOC_VERSION}.tar" \
             > talloc-signature.status 2> talloc-signature.log
           cat talloc-signature.log
-          # Require both the signing-key fingerprint and its primary-key
-          # fingerprint to match the pinned official Talloc key.
+          # VALIDSIG field 3 is the actual signing key (which may be a
+          # subkey); the final field is its primary-key fingerprint.
+          # Trust only signatures rooted in the pinned primary key.
           awk -v want="$TALLOC_SIGNING_FINGERPRINT" '
             $1 == "[GNUPG:]" && $2 == "VALIDSIG" &&
-              toupper($3) == want && toupper($NF) == want { valid = 1 }
+              toupper($NF) == want { valid = 1 }
             END { exit !valid }
           ' talloc-signature.status
           sha256sum "$archive" | tee talloc-source-archive.sha256

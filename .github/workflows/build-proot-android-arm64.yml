@@ -11,8 +11,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PROOT_COMMIT: 25dc6a3134891f98a79f57ce1c2c1b23ff15cad1
-  PROOT_VERSION: 5.5.0
+  PROOT_REPOSITORY: https://github.com/termux/proot.git
+  PROOT_COMMIT: 313522956f1b189a231ae26e06b345c323eb8f44
+  PROOT_VERSION: termux-master-3135229
   NDK_VERSION: r30
   NDK_ARCHIVE: android-ndk-r30-linux.zip
   NDK_SHA1: 5107f898313790e449e87eee2183d9a20602dee9
@@ -50,11 +51,11 @@ jobs:
           unzip -q "$NDK_ARCHIVE"
           echo "ANDROID_NDK=$RUNNER_TEMP/toolchains/android-ndk-r30" >> "$GITHUB_ENV"
 
-      - name: Fetch immutable upstream PRoot source
+      - name: Fetch immutable Termux PRoot source
         run: |
           set -euo pipefail
           git init "$RUNNER_TEMP/proot-src"
-          git -C "$RUNNER_TEMP/proot-src" remote add origin https://github.com/proot-me/proot.git
+          git -C "$RUNNER_TEMP/proot-src" remote add origin "$PROOT_REPOSITORY"
           git -C "$RUNNER_TEMP/proot-src" fetch --no-tags --depth=1 origin "$PROOT_COMMIT"
           git -C "$RUNNER_TEMP/proot-src" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/proot-src" rev-parse HEAD)" = "$PROOT_COMMIT"
@@ -153,7 +154,7 @@ jobs:
           "$AR" rcs libtalloc.a talloc*.o
           "$RANLIB" libtalloc.a
 
-      - name: Build PRoot and loader (unpatched upstream experiment)
+      - name: Build Termux-patched PRoot and loader (experimental)
         run: |
           set -euo pipefail
           TALLOC_BUILD_DIR="$RUNNER_TEMP/talloc-$TALLOC_VERSION"
@@ -179,7 +180,7 @@ jobs:
             OBJCOPY="$TOOLCHAIN/bin/llvm-objcopy" \
             CFLAGS="$OPTFLAGS -DARG_MAX=131072 -I$TALLOC_INCLUDE_DIR" \
             LDFLAGS="$OPTLDFLAGS $TALLOC_BUILD_DIR/bin/default/libtalloc.a -Wl,-z,noexecstack" \
-            V=1 loader proot
+            V=1 loader/loader proot
 
       - name: Verify output architecture and collect provenance
         run: |
@@ -215,10 +216,10 @@ jobs:
           manifest = {
               "schemaVersion": 1,
               "releaseState": "experimental-not-for-production",
-              "upstream": {"repository": "https://github.com/proot-me/proot",
+              "upstream": {"repository": os.environ["PROOT_REPOSITORY"],
                            "version": os.environ["PROOT_VERSION"],
                            "commit": os.environ["PROOT_COMMIT"]},
-              "androidPatches": {"applied": False, "note": "Unpatched upstream build experiment"},
+              "androidPatches": {"applied": True, "source": "termux/proot", "note": "Termux-maintained Android compatibility changes; device validation pending"},
               "target": {"abi": "arm64-v8a", "androidApi": int(os.environ["ANDROID_API"])},
               "toolchain": {"ndk": os.environ["NDK_VERSION"],
                             "clang": subprocess.check_output([os.environ["CC"], "--version"], text=True).splitlines()[0]},
@@ -229,16 +230,16 @@ jobs:
           (root / "proot-artifact-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
           PY
           cd dist
-          zip -X -r proot-android-arm64-experimental.zip proot proot-artifact-manifest.json FILES.sha256
-          sha256sum proot-android-arm64-experimental.zip > proot-android-arm64-experimental.zip.sha256
+          zip -X -r proot-android-arm64-termux-experimental.zip proot proot-artifact-manifest.json FILES.sha256
+          sha256sum proot-android-arm64-termux-experimental.zip > proot-android-arm64-termux-experimental.zip.sha256
 
       - name: Upload experimental artifact
         uses: actions/upload-artifact@65462800FD760344B1A7B4382951275A0ABB4808
         with:
-          name: proot-android-arm64-experimental
+          name: proot-android-arm64-termux-experimental
           path: |
-            dist/proot-android-arm64-experimental.zip
-            dist/proot-android-arm64-experimental.zip.sha256
+            dist/proot-android-arm64-termux-experimental.zip
+            dist/proot-android-arm64-termux-experimental.zip.sha256
             dist/proot-artifact-manifest.json
             dist/FILES.sha256
           if-no-files-found: error

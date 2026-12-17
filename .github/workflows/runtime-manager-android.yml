@@ -7,21 +7,53 @@ on:
     paths:
       - "android-app/**"
       - ".github/workflows/runtime-manager-android.yml"
+      - ".github/workflows/build-proot-android-arm64.yml"
   pull_request:
     paths:
       - "android-app/**"
       - ".github/workflows/runtime-manager-android.yml"
+      - ".github/workflows/build-proot-android-arm64.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  build-proot:
+    uses: ./.github/workflows/build-proot-android-arm64.yml
+
+  build-android:
+    needs: build-proot
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Download experimental PRoot artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: proot-android-arm64-termux-experimental
+          path: ${{ runner.temp }}/proot-artifact
+
+      - name: Verify and package PRoot native executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/proot-artifact"
+          sha256sum -c proot-android-arm64-termux-experimental.zip.sha256
+          unzip -q proot-android-arm64-termux-experimental.zip -d extracted
+          cd extracted
+          sha256sum -c FILES.sha256
+          test -s proot/proot
+          test -s proot/loader
+          DEST="$GITHUB_WORKSPACE/android-app/app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$DEST"
+          install -m 0755 proot/proot "$DEST/libproot.so"
+          install -m 0755 proot/loader "$DEST/libloader.so"
+          file "$DEST/libproot.so" "$DEST/libloader.so"
+          readelf -h "$DEST/libproot.so" | grep -q 'AArch64'
+          readelf -h "$DEST/libloader.so" | grep -q 'AArch64'
+          echo "Packaged PRoot and loader for arm64-v8a."
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -55,7 +87,7 @@ jobs:
       - name: Run Runtime Manager unit tests
         run: gradle -p android-app :app:testDebugUnitTest
 
-      - name: Assemble development APK
+      - name: Assemble development APK with PRoot
         run: gradle -p android-app :app:assembleDebug
 
       - name: Upload development APK

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/runtime-manager-v0.1
+      - feat/android-pty-probe-v0.1
     paths:
       - "android-app/**"
       - ".github/workflows/runtime-manager-android.yml"
@@ -82,7 +83,7 @@ jobs:
       - name: Install Android SDK platform
         run: |
           yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-36" "build-tools;35.0.0"
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       - name: Run Runtime Manager unit tests
         run: gradle -p android-app :app:testDebugUnitTest

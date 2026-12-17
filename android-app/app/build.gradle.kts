@@ -6,13 +6,14 @@ plugins {
 android {
     namespace = "com.vscodemobile.runtime"
     compileSdk = 36
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.vscodemobile.runtime"
         minSdk = 29
         targetSdk = 35
         versionCode = 1
-        versionName = "0.2.0-runtime-dev"
+        versionName = "0.3.0-runtime-dev"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -20,6 +21,13 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     packaging {

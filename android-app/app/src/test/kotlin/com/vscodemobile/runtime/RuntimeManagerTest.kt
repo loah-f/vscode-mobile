@@ -1,6 +1,8 @@
 package com.vscodemobile.runtime
 
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -134,4 +136,63 @@ class RuntimeManagerTest {
         assertEquals(0, events.exitCode)
         assertFalse(manager.state == RuntimeState.RUNNING)
     }
+
+    @Test
+    fun stopWaitsForInFlightInput() {
+        val inputEntered = CountDownLatch(1)
+        val releaseInput = CountDownLatch(1)
+        val stoppingState = CountDownLatch(1)
+        val stopCalled = CountDownLatch(1)
+
+        val session = object : RuntimeSession {
+            override fun writeInput(bytes: ByteArray) {
+                inputEntered.countDown()
+                check(releaseInput.await(2, TimeUnit.SECONDS))
+            }
+
+            override fun resize(columns: Int, rows: Int) = Unit
+
+            override fun stop() {
+                stopCalled.countDown()
+            }
+        }
+
+        val manager = RuntimeManager(
+            RuntimeSessionFactory { _, _ -> session },
+            object : RuntimeEvents {
+                override fun onOutput(bytes: ByteArray) = Unit
+                override fun onStateChanged(state: RuntimeState) {
+                    if (state == RuntimeState.STOPPING) stoppingState.countDown()
+                }
+                override fun onExit(exitCode: Int?, error: Throwable?) = Unit
+            }
+        )
+
+        manager.start(config())
+
+        val writer = Thread { manager.writeInput(byteArrayOf(1)) }
+        writer.start()
+        assertTrue(inputEntered.await(2, TimeUnit.SECONDS))
+
+        val stopper = Thread {
+            manager.stop()
+        }
+        stopper.start()
+
+        try {
+            assertTrue(stoppingState.await(2, TimeUnit.SECONDS))
+            assertFalse(stopCalled.await(200, TimeUnit.MILLISECONDS))
+        } finally {
+            releaseInput.countDown()
+        }
+
+        writer.join(2000)
+        stopper.join(2000)
+
+        assertFalse(writer.isAlive)
+        assertFalse(stopper.isAlive)
+        assertEquals(0L, stopCalled.count)
+        assertEquals(RuntimeState.STOPPED, manager.state)
+    }
+
 }

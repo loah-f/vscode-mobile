@@ -14,7 +14,11 @@ This is not yet a complete `PtySession` or a verified Debian launcher. The adapt
 
 - The caller must construct and validate the exact PRoot argv and minimal environment from the v0.1 contract.
 - The caller must use a dedicated I/O reader thread; reads are blocking.
-- The caller must coordinate close/wait/signal operations and prevent descriptor reuse races.
+- `read` retries `EINTR`, returns `0` for EOF (including PTY-master `EIO` after slave closure), a positive byte count on success, or negative `errno` on failure.
+- `write` retries `EINTR` and returns the number of bytes written; callers must handle partial writes. Negative values represent `-errno`.
+- `waitFor` uses monotonic elapsed time; it returns `-1` for timeout, `-2` for wait/clock failure, and `-3` for invalid arguments. Otherwise it returns the exit code or `128 + signal`.
+- Kotlin rejects NUL characters in argv and working-directory strings; JNI rejects a null environment array.
+- The caller must coordinate close/wait/signal operations and prevent descriptor reuse races. This change does not solve concurrent close versus a blocked read.
 - The child exits with 126 for PTY/session setup errors and 127 when `execve` fails. The current API reports the exit status but does not yet provide a dedicated exec-error pipe.
 - Process-group signaling must be tested against PRoot's traced descendants on the physical device; killing the group is not yet proof of complete descendant cleanup.
 - Forking from a multithreaded Android app is sensitive. The child path intentionally avoids JNI, allocation, logging, and nonessential library calls after `fork`, but this must be reviewed and tested on supported Android versions.

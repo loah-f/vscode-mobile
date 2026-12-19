@@ -19,6 +19,7 @@ static void throw_state(JNIEnv *env, const char *message) {
 }
 
 static char **copy_string_array(JNIEnv *env, jobjectArray input) {
+    if (input == NULL) return NULL;
     jsize count = (*env)->GetArrayLength(env, input);
     char **values = calloc((size_t)count + 1, sizeof(char *));
     if (values == NULL) return NULL;
@@ -61,7 +62,8 @@ Java_com_vscodemobile_runtime_PtyNative_startNative(
         JNIEnv *env, jobject thiz, jobjectArray argv_array, jobjectArray env_array,
         jstring working_directory, jint columns, jint rows) {
     (void) thiz;
-    if (argv_array == NULL || (*env)->GetArrayLength(env, argv_array) == 0 ||
+    if (argv_array == NULL || env_array == NULL ||
+        (*env)->GetArrayLength(env, argv_array) == 0 ||
         working_directory == NULL || columns < 1 || rows < 1) {
         throw_state(env, "Invalid PTY process arguments");
         return 0;
@@ -157,27 +159,36 @@ Java_com_vscodemobile_runtime_PtyNative_startNative(
 JNIEXPORT jint JNICALL
 Java_com_vscodemobile_runtime_PtyNative_readNative(JNIEnv *env, jobject thiz, jint fd, jbyteArray target) {
     (void) thiz;
+    if (target == NULL || fd < 0) return -EINVAL;
     jsize length = (*env)->GetArrayLength(env, target);
     if (length == 0) return 0;
     jbyte *bytes = (*env)->GetByteArrayElements(env, target, NULL);
-    if (bytes == NULL) return -1;
-    ssize_t count = read(fd, bytes, (size_t)length);
-    if (count > 0) (*env)->SetByteArrayRegion(env, target, 0, (jsize)count, bytes);
-    (*env)->ReleaseByteArrayElements(env, target, bytes, JNI_ABORT);
-    if (count < 0 && errno == EINTR) return 0;
-    return (jint)count;
+    if (bytes == NULL) return -ENOMEM;
+    ssize_t count;
+    do {
+        count = read(fd, bytes, (size_t)length);
+    } while (count < 0 && errno == EINTR);
+    int saved = errno;
+    (*env)->ReleaseByteArrayElements(env, target, bytes, count > 0 ? 0 : JNI_ABORT);
+    if (count < 0 && saved == EIO) return 0; /* PTY master: slave is closed. */
+    return count < 0 ? -saved : (jint)count;
 }
 
 JNIEXPORT jint JNICALL
 Java_com_vscodemobile_runtime_PtyNative_writeNative(JNIEnv *env, jobject thiz, jint fd, jbyteArray source) {
     (void) thiz;
+    if (source == NULL || fd < 0) return -EINVAL;
     jsize length = (*env)->GetArrayLength(env, source);
+    if (length == 0) return 0;
     jbyte *bytes = (*env)->GetByteArrayElements(env, source, NULL);
-    if (bytes == NULL) return -1;
-    ssize_t count = write(fd, bytes, (size_t)length);
+    if (bytes == NULL) return -ENOMEM;
+    ssize_t count;
+    do {
+        count = write(fd, bytes, (size_t)length);
+    } while (count < 0 && errno == EINTR);
+    int saved = errno;
     (*env)->ReleaseByteArrayElements(env, source, bytes, JNI_ABORT);
-    if (count < 0 && errno == EINTR) return 0;
-    return (jint)count;
+    return count < 0 ? -saved : (jint)count;
 }
 
 JNIEXPORT jboolean JNICALL
@@ -195,13 +206,14 @@ Java_com_vscodemobile_runtime_PtyNative_signalNative(JNIEnv *env, jobject thiz, 
     return kill(-pid, signal_number) == 0 ? JNI_TRUE : JNI_FALSE;
 }
 
-/* Returns -1 on timeout, otherwise the child's exit code or 128 + signal. */
+/* Returns -1 on timeout, -2 on wait error, -3 on invalid arguments;
+ * otherwise returns the child's exit code or 128 + terminating signal. */
 JNIEXPORT jint JNICALL
 Java_com_vscodemobile_runtime_PtyNative_waitNative(JNIEnv *env, jobject thiz, jint pid, jlong timeout_ms) {
     (void) env; (void) thiz;
-    if (pid <= 1 || timeout_ms < 0) return -2;
-    struct timespec pause = { .tv_sec = 0, .tv_nsec = 10 * 1000 * 1000 };
-    jlong elapsed = 0;
+    if (pid <= 1 || timeout_ms < 0) return -3;
+    struct timespec started, now, pause = { .tv_sec = 0, .tv_nsec = 10 * 1000 * 1000 };
+    if (clock_gettime(CLOCK_MONOTONIC, &started) != 0) return -2;
     for (;;) {
         int status = 0;
         pid_t result = waitpid((pid_t)pid, &status, WNOHANG);
@@ -210,10 +222,17 @@ Java_com_vscodemobile_runtime_PtyNative_waitNative(JNIEnv *env, jobject thiz, ji
             if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
             return 255;
         }
-        if (result < 0) return errno == EINTR ? -1 : -2;
+        if (result < 0) {
+            if (errno == EINTR) continue;
+            return -2;
+        }
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return -2;
+        jlong elapsed = (jlong)(now.tv_sec - started.tv_sec) * 1000 +
+                        (jlong)(now.tv_nsec - started.tv_nsec) / 1000000;
         if (elapsed >= timeout_ms) return -1;
-        nanosleep(&pause, NULL);
-        elapsed += 10;
+        while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
+        pause.tv_sec = 0;
+        pause.tv_nsec = 10 * 1000 * 1000;
     }
 }
 

@@ -162,7 +162,7 @@ Java_com_vscodemobile_runtime_PtyNative_readNative(JNIEnv *env, jobject thiz, ji
     jbyte *bytes = (*env)->GetByteArrayElements(env, target, NULL);
     if (bytes == NULL) return -1;
     ssize_t count = read(fd, bytes, (size_t)length);
-    if (count > 0) (*env)->ReleaseByteArrayRegion(env, target, 0, (jsize)count, bytes);
+    if (count > 0) (*env)->SetByteArrayRegion(env, target, 0, (jsize)count, bytes);
     (*env)->ReleaseByteArrayElements(env, target, bytes, JNI_ABORT);
     if (count < 0 && errno == EINTR) return 0;
     return (jint)count;

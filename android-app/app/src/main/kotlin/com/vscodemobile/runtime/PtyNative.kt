@@ -38,8 +38,8 @@ internal object PtyNative {
         require(argv.isNotEmpty() && argv.first().startsWith("/")) {
             "argv[0] must be an absolute executable path"
         }
-        require(argv.all { '\\u0000' !in it }) { "Arguments must not contain NUL" }
-        require(workingDirectory.startsWith("/") && '\\u0000' !in workingDirectory) {
+        require(argv.all { '\u0000' !in it }) { "Arguments must not contain NUL" }
+        require(workingDirectory.startsWith("/") && '\u0000' !in workingDirectory) {
             "Working directory must be absolute and must not contain NUL"
         }
         require(columns in 1..500 && rows in 1..300) { "Invalid terminal dimensions" }

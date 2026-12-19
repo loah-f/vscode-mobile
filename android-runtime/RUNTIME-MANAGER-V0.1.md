@@ -92,3 +92,15 @@ Do not assume desktop `node-pty` can be loaded inside Android WebView. Its nativ
 - Shipping a production installer or runtime before artifact provenance and device validation are complete.
 - Supporting every Linux program or systemd as PID 1.
 - Treating the Termux test result as proof that execution from the Android app sandbox works.
+
+## Physical-device validation — 2026-12-19
+
+The Runtime Manager 0.3.0 diagnostic APK was tested on a Samsung Galaxy S20 FE (SM-G780G), Android 13 (API 33), ARM64.
+
+Confirmed results:
+
+- **PRoot app-process launch: SUCCESS.** The packaged ARM64 PRoot executable ran from the Android application process with exit code 0. The reported build identifier was `31352295-dirty`.
+- **PTY allocation: SUCCESS.** The native JNI probe opened a PTY pair, configured and read back a size of 80 columns by 24 rows, and closed both descriptors successfully.
+
+These results validate app-context PRoot binary execution and PTY allocation/configuration on this device. They do **not** yet validate a PRoot process attached to the PTY, Debian rootfs startup, an interactive Bash session, terminal I/O/signals, or process-tree cleanup. The Debian runtime remains uninstalled in this diagnostic APK, and the interactive PTY session remains unimplemented.
+

@@ -1,0 +1,224 @@
+#define _GNU_SOURCE
+#include <jni.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+static void throw_state(JNIEnv *env, const char *message) {
+    jclass cls = (*env)->FindClass(env, "java/lang/IllegalStateException");
+    if (cls != NULL) (*env)->ThrowNew(env, cls, message);
+}
+
+static char **copy_string_array(JNIEnv *env, jobjectArray input) {
+    jsize count = (*env)->GetArrayLength(env, input);
+    char **values = calloc((size_t)count + 1, sizeof(char *));
+    if (values == NULL) return NULL;
+    for (jsize i = 0; i < count; i++) {
+        jstring item = (jstring)(*env)->GetObjectArrayElement(env, input, i);
+        if (item == NULL) goto fail;
+        const char *utf = (*env)->GetStringUTFChars(env, item, NULL);
+        if (utf == NULL) {
+            (*env)->DeleteLocalRef(env, item);
+            goto fail;
+        }
+        values[i] = strdup(utf);
+        (*env)->ReleaseStringUTFChars(env, item, utf);
+        (*env)->DeleteLocalRef(env, item);
+        if (values[i] == NULL) goto fail;
+    }
+    return values;
+fail:
+    for (jsize i = 0; i < count; i++) free(values[i]);
+    free(values);
+    return NULL;
+}
+
+static void free_string_array(char **values) {
+    if (values == NULL) return;
+    for (size_t i = 0; values[i] != NULL; i++) free(values[i]);
+    free(values);
+}
+
+/*
+ * Starts argv[0] in a new session with a controlling PTY. All JNI/string work
+ * and allocations happen before fork. The child performs only process setup
+ * and execve; it never calls back into the JVM.
+ *
+ * Return value packs pid in the high 32 bits and PTY master fd in the low
+ * 32 bits. Zero is reserved for failure (an exception is also raised).
+ */
+JNIEXPORT jlong JNICALL
+Java_com_vscodemobile_runtime_PtyNative_startNative(
+        JNIEnv *env, jobject thiz, jobjectArray argv_array, jobjectArray env_array,
+        jstring working_directory, jint columns, jint rows) {
+    (void) thiz;
+    if (argv_array == NULL || (*env)->GetArrayLength(env, argv_array) == 0 ||
+        working_directory == NULL || columns < 1 || rows < 1) {
+        throw_state(env, "Invalid PTY process arguments");
+        return 0;
+    }
+
+    char **argv = copy_string_array(env, argv_array);
+    char **envp = copy_string_array(env, env_array);
+    if (argv == NULL || envp == NULL || argv[0] == NULL) {
+        free_string_array(argv);
+        free_string_array(envp);
+        throw_state(env, "Unable to copy PTY process arguments");
+        return 0;
+    }
+
+    const char *cwd_utf = (*env)->GetStringUTFChars(env, working_directory, NULL);
+    if (cwd_utf == NULL) {
+        free_string_array(argv);
+        free_string_array(envp);
+        return 0;
+    }
+    char *cwd = strdup(cwd_utf);
+    (*env)->ReleaseStringUTFChars(env, working_directory, cwd_utf);
+    if (cwd == NULL) {
+        free_string_array(argv);
+        free_string_array(envp);
+        throw_state(env, "Unable to copy PTY working directory");
+        return 0;
+    }
+
+    int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) {
+        int saved = errno;
+        if (master >= 0) close(master);
+        free(cwd); free_string_array(argv); free_string_array(envp);
+        char message[160];
+        snprintf(message, sizeof(message), "PTY allocation failed: errno=%d (%s)", saved, strerror(saved));
+        throw_state(env, message);
+        return 0;
+    }
+
+    char slave_name[128];
+    int name_result = ptsname_r(master, slave_name, sizeof(slave_name));
+    if (name_result != 0) {
+        close(master); free(cwd); free_string_array(argv); free_string_array(envp);
+        char message[160];
+        snprintf(message, sizeof(message), "PTY slave lookup failed: errno=%d (%s)", name_result, strerror(name_result));
+        throw_state(env, message);
+        return 0;
+    }
+
+    struct winsize size = { .ws_row = (unsigned short)rows, .ws_col = (unsigned short)columns };
+    if (ioctl(master, TIOCSWINSZ, &size) != 0) {
+        int saved = errno;
+        close(master); free(cwd); free_string_array(argv); free_string_array(envp);
+        char message[160];
+        snprintf(message, sizeof(message), "PTY resize failed: errno=%d (%s)", saved, strerror(saved));
+        throw_state(env, message);
+        return 0;
+    }
+
+    pid_t child = fork();
+    if (child < 0) {
+        int saved = errno;
+        close(master); free(cwd); free_string_array(argv); free_string_array(envp);
+        char message[160];
+        snprintf(message, sizeof(message), "fork failed: errno=%d (%s)", saved, strerror(saved));
+        throw_state(env, message);
+        return 0;
+    }
+
+    if (child == 0) {
+        close(master);
+        if (setsid() < 0) _exit(126);
+        int slave = open(slave_name, O_RDWR);
+        if (slave < 0) _exit(126);
+        if (ioctl(slave, TIOCSCTTY, 0) != 0) _exit(126);
+        if (dup2(slave, STDIN_FILENO) < 0 ||
+            dup2(slave, STDOUT_FILENO) < 0 ||
+            dup2(slave, STDERR_FILENO) < 0) _exit(126);
+        if (slave > STDERR_FILENO) close(slave);
+        if (chdir(cwd) != 0) _exit(126);
+        execve(argv[0], argv, envp);
+        _exit(127);
+    }
+
+    free(cwd);
+    free_string_array(argv);
+    free_string_array(envp);
+    uint64_t packed = ((uint64_t)(uint32_t)child << 32) | (uint32_t)master;
+    return (jlong)packed;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_vscodemobile_runtime_PtyNative_readNative(JNIEnv *env, jobject thiz, jint fd, jbyteArray target) {
+    (void) thiz;
+    jsize length = (*env)->GetArrayLength(env, target);
+    if (length == 0) return 0;
+    jbyte *bytes = (*env)->GetByteArrayElements(env, target, NULL);
+    if (bytes == NULL) return -1;
+    ssize_t count = read(fd, bytes, (size_t)length);
+    if (count > 0) (*env)->ReleaseByteArrayRegion(env, target, 0, (jsize)count, bytes);
+    (*env)->ReleaseByteArrayElements(env, target, bytes, JNI_ABORT);
+    if (count < 0 && errno == EINTR) return 0;
+    return (jint)count;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_vscodemobile_runtime_PtyNative_writeNative(JNIEnv *env, jobject thiz, jint fd, jbyteArray source) {
+    (void) thiz;
+    jsize length = (*env)->GetArrayLength(env, source);
+    jbyte *bytes = (*env)->GetByteArrayElements(env, source, NULL);
+    if (bytes == NULL) return -1;
+    ssize_t count = write(fd, bytes, (size_t)length);
+    (*env)->ReleaseByteArrayElements(env, source, bytes, JNI_ABORT);
+    if (count < 0 && errno == EINTR) return 0;
+    return (jint)count;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_vscodemobile_runtime_PtyNative_resizeNative(JNIEnv *env, jobject thiz, jint fd, jint columns, jint rows) {
+    (void) env; (void) thiz;
+    if (columns < 1 || columns > 500 || rows < 1 || rows > 300) return JNI_FALSE;
+    struct winsize size = { .ws_row = (unsigned short)rows, .ws_col = (unsigned short)columns };
+    return ioctl(fd, TIOCSWINSZ, &size) == 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_vscodemobile_runtime_PtyNative_signalNative(JNIEnv *env, jobject thiz, jint pid, jint signal_number) {
+    (void) env; (void) thiz;
+    if (pid <= 1 || signal_number <= 0) return JNI_FALSE;
+    return kill(-pid, signal_number) == 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+/* Returns -1 on timeout, otherwise the child's exit code or 128 + signal. */
+JNIEXPORT jint JNICALL
+Java_com_vscodemobile_runtime_PtyNative_waitNative(JNIEnv *env, jobject thiz, jint pid, jlong timeout_ms) {
+    (void) env; (void) thiz;
+    if (pid <= 1 || timeout_ms < 0) return -2;
+    struct timespec pause = { .tv_sec = 0, .tv_nsec = 10 * 1000 * 1000 };
+    jlong elapsed = 0;
+    for (;;) {
+        int status = 0;
+        pid_t result = waitpid((pid_t)pid, &status, WNOHANG);
+        if (result == (pid_t)pid) {
+            if (WIFEXITED(status)) return WEXITSTATUS(status);
+            if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+            return 255;
+        }
+        if (result < 0) return errno == EINTR ? -1 : -2;
+        if (elapsed >= timeout_ms) return -1;
+        nanosleep(&pause, NULL);
+        elapsed += 10;
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_vscodemobile_runtime_PtyNative_closeNative(JNIEnv *env, jobject thiz, jint fd) {
+    (void) env; (void) thiz;
+    if (fd >= 0) close(fd);
+}

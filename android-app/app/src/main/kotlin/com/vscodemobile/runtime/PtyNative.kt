@@ -38,7 +38,10 @@ internal object PtyNative {
         require(argv.isNotEmpty() && argv.first().startsWith("/")) {
             "argv[0] must be an absolute executable path"
         }
-        require(workingDirectory.startsWith("/")) { "Working directory must be absolute" }
+        require(argv.all { '\u0000' !in it }) { "Arguments must not contain NUL" }
+        require(workingDirectory.startsWith("/") && '\u0000' !in workingDirectory) {
+            "Working directory must be absolute and must not contain NUL"
+        }
         require(columns in 1..500 && rows in 1..300) { "Invalid terminal dimensions" }
         val env = environment.map { (key, value) ->
             require(key.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) && '\u0000' !in value) {
@@ -51,9 +54,19 @@ internal object PtyNative {
         return ProcessHandle((packed ushr 32).toInt(), packed.toInt())
     }
 
+    /**
+     * Reads up to buffer.size bytes. Returns 0 on PTY EOF, a positive byte
+     * count on success, or a negative errno value on native failure.
+     * EINTR is retried natively.
+     */
     fun read(handle: ProcessHandle, buffer: ByteArray): Int =
         readNative(handle.masterFd, buffer)
 
+    /**
+     * Writes once and returns the number of bytes accepted. A positive result
+     * may be smaller than bytes.size; callers must continue from that offset.
+     * Returns a negative errno value on native failure.
+     */
     fun write(handle: ProcessHandle, bytes: ByteArray): Int =
         writeNative(handle.masterFd, bytes)
 
@@ -64,6 +77,10 @@ internal object PtyNative {
     fun signalProcessGroup(handle: ProcessHandle, signal: Int): Boolean =
         signalNative(handle.processId, signal)
 
+    /**
+     * Returns the exit code (or 128 + signal), -1 on timeout,
+     * -2 on wait/clock failure, or -3 for invalid arguments.
+     */
     fun waitFor(handle: ProcessHandle, timeoutMillis: Long): Int =
         waitNative(handle.processId, timeoutMillis)
 

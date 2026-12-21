@@ -1,10 +1,10 @@
 package com.vscodemobile.runtime
 
 /**
- * Low-level JNI adapter for a child process attached to an Android-owned PTY.
+ * Low-level JNI adapter for an Android-owned PTY process.
  *
- * This API is intentionally separate from RuntimeSession until physical-device
- * tests cover interactive I/O, signals, resize and descendant cleanup.
+ * The native layer owns all descriptors and process state. This API remains
+ * separate from RuntimeSession until physical-device lifecycle tests pass.
  */
 internal object PtyNative {
     init {
@@ -19,14 +19,19 @@ internal object PtyNative {
         rows: Int
     ): Long
 
-    private external fun readNative(masterFd: Int, target: ByteArray): Int
-    private external fun writeNative(masterFd: Int, source: ByteArray): Int
-    private external fun resizeNative(masterFd: Int, columns: Int, rows: Int): Boolean
-    private external fun signalNative(processId: Int, signal: Int): Boolean
-    private external fun waitNative(processId: Int, timeoutMillis: Long): Int
-    private external fun closeNative(masterFd: Int)
+    private external fun readNative(sessionId: Long, target: ByteArray): Int
+    private external fun writeNative(sessionId: Long, source: ByteArray): Int
+    private external fun resizeNative(sessionId: Long, columns: Int, rows: Int): Boolean
+    private external fun signalNative(sessionId: Long, signal: Int): Boolean
+    private external fun waitNative(sessionId: Long, timeoutMillis: Long): Int
+    private external fun closeNative(sessionId: Long)
 
-    data class ProcessHandle internal constructor(val processId: Int, val masterFd: Int)
+    @JvmInline
+    value class SessionHandle internal constructor(val id: Long) {
+        init {
+            require(id > 0) { "Invalid native PTY session ID" }
+        }
+    }
 
     fun start(
         argv: List<String>,
@@ -34,7 +39,7 @@ internal object PtyNative {
         workingDirectory: String,
         columns: Int = 80,
         rows: Int = 24
-    ): ProcessHandle {
+    ): SessionHandle {
         require(argv.isNotEmpty() && argv.first().startsWith("/")) {
             "argv[0] must be an absolute executable path"
         }
@@ -49,40 +54,37 @@ internal object PtyNative {
             }
             "$key=$value"
         }.toTypedArray()
-        val packed = startNative(argv.toTypedArray(), env, workingDirectory, columns, rows)
-        check(packed != 0L) { "Native PTY launcher returned an invalid handle" }
-        return ProcessHandle((packed ushr 32).toInt(), packed.toInt())
+        val id = startNative(argv.toTypedArray(), env, workingDirectory, columns, rows)
+        check(id > 0L) { "Native PTY launcher returned an invalid session ID" }
+        return SessionHandle(id)
     }
 
     /**
-     * Reads up to buffer.size bytes. Returns 0 on PTY EOF, a positive byte
-     * count on success, or a negative errno value on native failure.
-     * EINTR is retried natively.
+     * Blocks until output, EOF, cancellation, or an error.
+     * Returns 0 on PTY EOF, positive bytes read, or negative errno.
+     * Closing the session cancels a blocked read.
      */
-    fun read(handle: ProcessHandle, buffer: ByteArray): Int =
-        readNative(handle.masterFd, buffer)
+    fun read(handle: SessionHandle, buffer: ByteArray): Int =
+        readNative(handle.id, buffer)
 
     /**
-     * Writes once and returns the number of bytes accepted. A positive result
-     * may be smaller than bytes.size; callers must continue from that offset.
-     * Returns a negative errno value on native failure.
+     * Performs one write. Positive values may be partial; callers must resume
+     * at the returned offset. Negative values are errno results.
      */
-    fun write(handle: ProcessHandle, bytes: ByteArray): Int =
-        writeNative(handle.masterFd, bytes)
+    fun write(handle: SessionHandle, bytes: ByteArray): Int =
+        writeNative(handle.id, bytes)
 
-    fun resize(handle: ProcessHandle, columns: Int, rows: Int) {
-        require(resizeNative(handle.masterFd, columns, rows)) { "Unable to resize PTY" }
+    fun resize(handle: SessionHandle, columns: Int, rows: Int) {
+        require(resizeNative(handle.id, columns, rows)) { "Unable to resize PTY" }
     }
 
-    fun signalProcessGroup(handle: ProcessHandle, signal: Int): Boolean =
-        signalNative(handle.processId, signal)
+    fun signalProcessGroup(handle: SessionHandle, signal: Int): Boolean =
+        signalNative(handle.id, signal)
 
-    /**
-     * Returns the exit code (or 128 + signal), -1 on timeout,
-     * -2 on wait/clock failure, or -3 for invalid arguments.
-     */
-    fun waitFor(handle: ProcessHandle, timeoutMillis: Long): Int =
-        waitNative(handle.processId, timeoutMillis)
+    /** Exit code (or 128 + signal), -1 timeout, -2 wait failure, -3 invalid args. */
+    fun waitFor(handle: SessionHandle, timeoutMillis: Long): Int =
+        waitNative(handle.id, timeoutMillis)
 
-    fun close(handle: ProcessHandle) = closeNative(handle.masterFd)
+    /** Idempotent: native close ignores an already-closed/unknown session ID. */
+    fun close(handle: SessionHandle) = closeNative(handle.id)
 }

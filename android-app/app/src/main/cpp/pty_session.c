@@ -366,7 +366,7 @@ Java_com_vscodemobile_runtime_PtyNative_readNative(JNIEnv *env, jobject thiz, jl
     int saved = ready < 0 ? -ready : (count < 0 ? errno : 0);
     (*env)->ReleaseByteArrayElements(env, target, bytes, count > 0 ? 0 : JNI_ABORT);
     session_release(session);
-    if (ready < 0) return -ready;
+    if (ready < 0) return ready;
     if (count < 0 && saved == EIO) return 0;
     return count < 0 ? -saved : (jint)count;
 }
@@ -390,7 +390,7 @@ Java_com_vscodemobile_runtime_PtyNative_writeNative(JNIEnv *env, jobject thiz, j
     int saved = ready < 0 ? -ready : (count < 0 ? errno : 0);
     (*env)->ReleaseByteArrayElements(env, source, bytes, JNI_ABORT);
     session_release(session);
-    return ready < 0 ? -ready : (count < 0 ? -saved : (jint)count);
+    return ready < 0 ? ready : (count < 0 ? -saved : (jint)count);
 }
 
 JNIEXPORT jboolean JNICALL

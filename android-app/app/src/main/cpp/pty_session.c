@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sys/eventfd.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -46,6 +49,85 @@ static void child_report_error(int fd, int stage, int error_number) {
         }
     }
     _exit(126);
+}
+
+
+typedef struct PtySession {
+    uint64_t id;
+    int master_fd;
+    int cancel_fd;
+    pid_t child_pid;
+    int closing;
+    unsigned int active_operations;
+    pthread_mutex_t mutex;
+    pthread_cond_t idle;
+    struct PtySession *next;
+} PtySession;
+
+static pthread_mutex_t registry_mutex = PTHREAD_MUTEX_INITIALIZER;
+static PtySession *sessions = NULL;
+static uint64_t next_session_id = 1;
+
+static PtySession *session_acquire(uint64_t id) {
+    pthread_mutex_lock(&registry_mutex);
+    PtySession *session = sessions;
+    while (session != NULL && session->id != id) session = session->next;
+    if (session != NULL) {
+        pthread_mutex_lock(&session->mutex);
+        if (session->closing) {
+            pthread_mutex_unlock(&session->mutex);
+            session = NULL;
+        } else {
+            session->active_operations++;
+            pthread_mutex_unlock(&session->mutex);
+        }
+    }
+    pthread_mutex_unlock(&registry_mutex);
+    return session;
+}
+
+static void session_release(PtySession *session) {
+    pthread_mutex_lock(&session->mutex);
+    if (session->active_operations > 0) session->active_operations--;
+    if (session->active_operations == 0) pthread_cond_broadcast(&session->idle);
+    pthread_mutex_unlock(&session->mutex);
+}
+
+static uint64_t session_register(int master_fd, pid_t child_pid) {
+    PtySession *session = calloc(1, sizeof(*session));
+    if (session == NULL) return 0;
+    session->master_fd = master_fd;
+    session->child_pid = child_pid;
+    session->cancel_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (session->cancel_fd < 0) { free(session); return 0; }
+    if (pthread_mutex_init(&session->mutex, NULL) != 0) {
+        close(session->cancel_fd); free(session); return 0;
+    }
+    if (pthread_cond_init(&session->idle, NULL) != 0) {
+        pthread_mutex_destroy(&session->mutex);
+        close(session->cancel_fd); free(session); return 0;
+    }
+    pthread_mutex_lock(&registry_mutex);
+    session->id = next_session_id++;
+    if (session->id == 0) session->id = next_session_id++;
+    session->next = sessions;
+    sessions = session;
+    pthread_mutex_unlock(&registry_mutex);
+    return session->id;
+}
+
+static int session_poll(PtySession *session, short events) {
+    struct pollfd fds[2] = {
+        { .fd = session->master_fd, .events = events },
+        { .fd = session->cancel_fd, .events = POLLIN }
+    };
+    int result;
+    do { result = poll(fds, 2, -1); } while (result < 0 && errno == EINTR);
+    if (result < 0) return -errno;
+    if (fds[1].revents & (POLLIN | POLLERR | POLLHUP)) return -ECANCELED;
+    if (fds[0].revents & (POLLERR | POLLNVAL)) return -EIO;
+    if (fds[0].revents & (events | POLLHUP)) return 1;
+    return -EIO;
 }
 
 static void throw_state(JNIEnv *env, const char *message) {
@@ -252,8 +334,16 @@ Java_com_vscodemobile_runtime_PtyNative_startNative(
         return 0;
     }
 
-    uint64_t packed = ((uint64_t)(uint32_t)child << 32) | (uint32_t)master;
-    return (jlong)packed;
+    uint64_t session_id = session_register(master, child);
+    if (session_id == 0) {
+        (void)kill(-child, SIGTERM);
+        int status;
+        (void)waitpid(child, &status, 0);
+        close(master);
+        throw_state(env, "Unable to register native PTY session");
+        return 0;
+    }
+    return (jlong)session_id;
 }
 
 JNIEXPORT jint JNICALL

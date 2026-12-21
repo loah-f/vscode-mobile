@@ -346,88 +346,142 @@ Java_com_vscodemobile_runtime_PtyNative_startNative(
     return (jlong)session_id;
 }
 
+
 JNIEXPORT jint JNICALL
-Java_com_vscodemobile_runtime_PtyNative_readNative(JNIEnv *env, jobject thiz, jint fd, jbyteArray target) {
-    (void) thiz;
-    if (target == NULL || fd < 0) return -EINVAL;
+Java_com_vscodemobile_runtime_PtyNative_readNative(JNIEnv *env, jobject thiz, jlong id, jbyteArray target) {
+    (void)thiz;
+    if (target == NULL || id <= 0) return -EINVAL;
+    PtySession *session = session_acquire((uint64_t)id);
+    if (session == NULL) return -EBADF;
     jsize length = (*env)->GetArrayLength(env, target);
-    if (length == 0) return 0;
+    if (length == 0) { session_release(session); return 0; }
     jbyte *bytes = (*env)->GetByteArrayElements(env, target, NULL);
-    if (bytes == NULL) return -ENOMEM;
-    ssize_t count;
-    do {
-        count = read(fd, bytes, (size_t)length);
-    } while (count < 0 && errno == EINTR);
-    int saved = errno;
+    if (bytes == NULL) { session_release(session); return -ENOMEM; }
+    int ready = session_poll(session, POLLIN);
+    ssize_t count = -1;
+    if (ready > 0) {
+        do { count = read(session->master_fd, bytes, (size_t)length); }
+        while (count < 0 && errno == EINTR);
+    }
+    int saved = ready < 0 ? -ready : (count < 0 ? errno : 0);
     (*env)->ReleaseByteArrayElements(env, target, bytes, count > 0 ? 0 : JNI_ABORT);
-    if (count < 0 && saved == EIO) return 0; /* PTY master: slave is closed. */
+    session_release(session);
+    if (ready < 0) return -ready;
+    if (count < 0 && saved == EIO) return 0;
     return count < 0 ? -saved : (jint)count;
 }
 
 JNIEXPORT jint JNICALL
-Java_com_vscodemobile_runtime_PtyNative_writeNative(JNIEnv *env, jobject thiz, jint fd, jbyteArray source) {
-    (void) thiz;
-    if (source == NULL || fd < 0) return -EINVAL;
+Java_com_vscodemobile_runtime_PtyNative_writeNative(JNIEnv *env, jobject thiz, jlong id, jbyteArray source) {
+    (void)thiz;
+    if (source == NULL || id <= 0) return -EINVAL;
+    PtySession *session = session_acquire((uint64_t)id);
+    if (session == NULL) return -EBADF;
     jsize length = (*env)->GetArrayLength(env, source);
-    if (length == 0) return 0;
+    if (length == 0) { session_release(session); return 0; }
     jbyte *bytes = (*env)->GetByteArrayElements(env, source, NULL);
-    if (bytes == NULL) return -ENOMEM;
-    ssize_t count;
-    do {
-        count = write(fd, bytes, (size_t)length);
-    } while (count < 0 && errno == EINTR);
-    int saved = errno;
+    if (bytes == NULL) { session_release(session); return -ENOMEM; }
+    int ready = session_poll(session, POLLOUT);
+    ssize_t count = -1;
+    if (ready > 0) {
+        do { count = write(session->master_fd, bytes, (size_t)length); }
+        while (count < 0 && errno == EINTR);
+    }
+    int saved = ready < 0 ? -ready : (count < 0 ? errno : 0);
     (*env)->ReleaseByteArrayElements(env, source, bytes, JNI_ABORT);
-    return count < 0 ? -saved : (jint)count;
+    session_release(session);
+    return ready < 0 ? -ready : (count < 0 ? -saved : (jint)count);
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_vscodemobile_runtime_PtyNative_resizeNative(JNIEnv *env, jobject thiz, jint fd, jint columns, jint rows) {
-    (void) env; (void) thiz;
-    if (columns < 1 || columns > 500 || rows < 1 || rows > 300) return JNI_FALSE;
+Java_com_vscodemobile_runtime_PtyNative_resizeNative(JNIEnv *env, jobject thiz, jlong id, jint columns, jint rows) {
+    (void)env; (void)thiz;
+    if (id <= 0 || columns < 1 || columns > 500 || rows < 1 || rows > 300) return JNI_FALSE;
+    PtySession *session = session_acquire((uint64_t)id);
+    if (session == NULL) return JNI_FALSE;
     struct winsize size = { .ws_row = (unsigned short)rows, .ws_col = (unsigned short)columns };
-    return ioctl(fd, TIOCSWINSZ, &size) == 0 ? JNI_TRUE : JNI_FALSE;
+    int result = ioctl(session->master_fd, TIOCSWINSZ, &size);
+    session_release(session);
+    return result == 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_vscodemobile_runtime_PtyNative_signalNative(JNIEnv *env, jobject thiz, jint pid, jint signal_number) {
-    (void) env; (void) thiz;
-    if (pid <= 1 || signal_number <= 0) return JNI_FALSE;
-    return kill(-pid, signal_number) == 0 ? JNI_TRUE : JNI_FALSE;
+Java_com_vscodemobile_runtime_PtyNative_signalNative(JNIEnv *env, jobject thiz, jlong id, jint signal_number) {
+    (void)env; (void)thiz;
+    if (id <= 0 || signal_number <= 0) return JNI_FALSE;
+    PtySession *session = session_acquire((uint64_t)id);
+    if (session == NULL) return JNI_FALSE;
+    int result = kill(-session->child_pid, signal_number);
+    session_release(session);
+    return result == 0 ? JNI_TRUE : JNI_FALSE;
 }
 
-/* Returns -1 on timeout, -2 on wait error, -3 on invalid arguments;
- * otherwise returns the child's exit code or 128 + terminating signal. */
+/* Returns exit code, -1 timeout, -2 wait failure, -3 invalid args. */
 JNIEXPORT jint JNICALL
-Java_com_vscodemobile_runtime_PtyNative_waitNative(JNIEnv *env, jobject thiz, jint pid, jlong timeout_ms) {
-    (void) env; (void) thiz;
-    if (pid <= 1 || timeout_ms < 0) return -3;
+Java_com_vscodemobile_runtime_PtyNative_waitNative(JNIEnv *env, jobject thiz, jlong id, jlong timeout_ms) {
+    (void)env; (void)thiz;
+    if (id <= 0 || timeout_ms < 0) return -3;
+    PtySession *session = session_acquire((uint64_t)id);
+    if (session == NULL) return -2;
     struct timespec started, now, pause = { .tv_sec = 0, .tv_nsec = 10 * 1000 * 1000 };
-    if (clock_gettime(CLOCK_MONOTONIC, &started) != 0) return -2;
+    if (clock_gettime(CLOCK_MONOTONIC, &started) != 0) { session_release(session); return -2; }
     for (;;) {
         int status = 0;
-        pid_t result = waitpid((pid_t)pid, &status, WNOHANG);
-        if (result == (pid_t)pid) {
+        pid_t result = waitpid(session->child_pid, &status, WNOHANG);
+        if (result == session->child_pid) {
+            session_release(session);
             if (WIFEXITED(status)) return WEXITSTATUS(status);
             if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
             return 255;
         }
-        if (result < 0) {
-            if (errno == EINTR) continue;
-            return -2;
-        }
-        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return -2;
+        if (result < 0 && errno != EINTR) { session_release(session); return -2; }
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) { session_release(session); return -2; }
         jlong elapsed = (jlong)(now.tv_sec - started.tv_sec) * 1000 +
                         (jlong)(now.tv_nsec - started.tv_nsec) / 1000000;
-        if (elapsed >= timeout_ms) return -1;
+        if (elapsed >= timeout_ms) { session_release(session); return -1; }
         while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
-        pause.tv_sec = 0;
-        pause.tv_nsec = 10 * 1000 * 1000;
+        pause.tv_sec = 0; pause.tv_nsec = 10 * 1000 * 1000;
     }
 }
 
 JNIEXPORT void JNICALL
-Java_com_vscodemobile_runtime_PtyNative_closeNative(JNIEnv *env, jobject thiz, jint fd) {
-    (void) env; (void) thiz;
-    if (fd >= 0) close(fd);
+Java_com_vscodemobile_runtime_PtyNative_closeNative(JNIEnv *env, jobject thiz, jlong id) {
+    (void)env; (void)thiz;
+    if (id <= 0) return;
+    pthread_mutex_lock(&registry_mutex);
+    PtySession **cursor = &sessions;
+    while (*cursor != NULL && (*cursor)->id != (uint64_t)id) cursor = &(*cursor)->next;
+    PtySession *session = *cursor;
+    if (session == NULL) { pthread_mutex_unlock(&registry_mutex); return; }
+    pthread_mutex_lock(&session->mutex);
+    session->closing = 1;
+    *cursor = session->next;
+    uint64_t wake = 1;
+    (void)write(session->cancel_fd, &wake, sizeof(wake));
+    pthread_mutex_unlock(&registry_mutex);
+    while (session->active_operations != 0)
+        pthread_cond_wait(&session->idle, &session->mutex);
+    pthread_mutex_unlock(&session->mutex);
+
+    (void)kill(-session->child_pid, SIGTERM);
+    struct timespec pause = { .tv_sec = 0, .tv_nsec = 10 * 1000 * 1000 };
+    int status = 0;
+    int reaped = 0;
+    for (int attempt = 0; attempt < 50; attempt++) {
+        pid_t result = waitpid(session->child_pid, &status, WNOHANG);
+        if (result == session->child_pid || (result < 0 && errno == ECHILD)) { reaped = 1; break; }
+        if (result < 0 && errno != EINTR) break;
+        while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
+        pause.tv_sec = 0; pause.tv_nsec = 10 * 1000 * 1000;
+    }
+    if (!reaped) {
+        (void)kill(-session->child_pid, SIGKILL);
+        while (waitpid(session->child_pid, &status, 0) < 0 && errno == EINTR) {}
+    }
+    close(session->master_fd);
+    close(session->cancel_fd);
+    pthread_cond_destroy(&session->idle);
+    pthread_mutex_destroy(&session->mutex);
+    free(session);
 }
+

@@ -224,7 +224,7 @@ Java_com_vscodemobile_runtime_PtyNative_startNative(
     free_string_array(argv);
     free_string_array(envp);
 
-    if (pipe_failed != 0 || error_remaining == sizeof(child_error)) {
+    if (pipe_failed != 0) {
         int status;
         (void)waitpid(child, &status, 0);
         close(master);

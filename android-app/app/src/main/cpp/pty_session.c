@@ -13,6 +13,41 @@
 #include <time.h>
 #include <unistd.h>
 
+typedef struct {
+    int stage;
+    int error_number;
+} exec_error_record;
+
+enum {
+    CHILD_STAGE_SETSID = 1,
+    CHILD_STAGE_OPEN_SLAVE = 2,
+    CHILD_STAGE_CTTY = 3,
+    CHILD_STAGE_DUP_STDIN = 4,
+    CHILD_STAGE_DUP_STDOUT = 5,
+    CHILD_STAGE_DUP_STDERR = 6,
+    CHILD_STAGE_CHDIR = 7,
+    CHILD_STAGE_EXECVE = 8
+};
+
+/* Called only in the post-fork child; write() is async-signal-safe. */
+static void child_report_error(int fd, int stage, int error_number) {
+    exec_error_record record = { .stage = stage, .error_number = error_number };
+    const char *cursor = (const char *)&record;
+    size_t remaining = sizeof(record);
+    while (remaining > 0) {
+        ssize_t count = write(fd, cursor, remaining);
+        if (count > 0) {
+            cursor += count;
+            remaining -= (size_t)count;
+        } else if (count < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    _exit(126);
+}
+
 static void throw_state(JNIEnv *env, const char *message) {
     jclass cls = (*env)->FindClass(env, "java/lang/IllegalStateException");
     if (cls != NULL) (*env)->ThrowNew(env, cls, message);
@@ -124,10 +159,21 @@ Java_com_vscodemobile_runtime_PtyNative_startNative(
         return 0;
     }
 
+    int exec_pipe[2];
+    if (pipe2(exec_pipe, O_CLOEXEC) != 0) {
+        int saved = errno;
+        close(master); free(cwd); free_string_array(argv); free_string_array(envp);
+        char message[160];
+        snprintf(message, sizeof(message), "exec status pipe failed: errno=%d (%s)", saved, strerror(saved));
+        throw_state(env, message);
+        return 0;
+    }
+
     pid_t child = fork();
     if (child < 0) {
         int saved = errno;
-        close(master); free(cwd); free_string_array(argv); free_string_array(envp);
+        close(exec_pipe[0]); close(exec_pipe[1]); close(master);
+        free(cwd); free_string_array(argv); free_string_array(envp);
         char message[160];
         snprintf(message, sizeof(message), "fork failed: errno=%d (%s)", saved, strerror(saved));
         throw_state(env, message);
@@ -135,23 +181,77 @@ Java_com_vscodemobile_runtime_PtyNative_startNative(
     }
 
     if (child == 0) {
+        close(exec_pipe[0]);
         close(master);
-        if (setsid() < 0) _exit(126);
+        if (setsid() < 0) child_report_error(exec_pipe[1], CHILD_STAGE_SETSID, errno);
         int slave = open(slave_name, O_RDWR);
-        if (slave < 0) _exit(126);
-        if (ioctl(slave, TIOCSCTTY, 0) != 0) _exit(126);
-        if (dup2(slave, STDIN_FILENO) < 0 ||
-            dup2(slave, STDOUT_FILENO) < 0 ||
-            dup2(slave, STDERR_FILENO) < 0) _exit(126);
+        if (slave < 0) child_report_error(exec_pipe[1], CHILD_STAGE_OPEN_SLAVE, errno);
+        if (ioctl(slave, TIOCSCTTY, 0) != 0)
+            child_report_error(exec_pipe[1], CHILD_STAGE_CTTY, errno);
+        if (dup2(slave, STDIN_FILENO) < 0)
+            child_report_error(exec_pipe[1], CHILD_STAGE_DUP_STDIN, errno);
+        if (dup2(slave, STDOUT_FILENO) < 0)
+            child_report_error(exec_pipe[1], CHILD_STAGE_DUP_STDOUT, errno);
+        if (dup2(slave, STDERR_FILENO) < 0)
+            child_report_error(exec_pipe[1], CHILD_STAGE_DUP_STDERR, errno);
         if (slave > STDERR_FILENO) close(slave);
-        if (chdir(cwd) != 0) _exit(126);
+        if (chdir(cwd) != 0) child_report_error(exec_pipe[1], CHILD_STAGE_CHDIR, errno);
         execve(argv[0], argv, envp);
-        _exit(127);
+        child_report_error(exec_pipe[1], CHILD_STAGE_EXECVE, errno);
     }
 
+    close(exec_pipe[1]);
+    exec_error_record child_error;
+    char *error_cursor = (char *)&child_error;
+    size_t error_remaining = sizeof(child_error);
+    int pipe_failed = 0;
+    while (error_remaining > 0) {
+        ssize_t count = read(exec_pipe[0], error_cursor, error_remaining);
+        if (count > 0) {
+            error_cursor += count;
+            error_remaining -= (size_t)count;
+        } else if (count == 0) {
+            break; /* CLOEXEC closed the pipe: execve succeeded. */
+        } else if (errno == EINTR) {
+            continue;
+        } else {
+            pipe_failed = errno;
+            break;
+        }
+    }
+    close(exec_pipe[0]);
     free(cwd);
     free_string_array(argv);
     free_string_array(envp);
+
+    if (pipe_failed != 0 || error_remaining == sizeof(child_error)) {
+        int status;
+        (void)waitpid(child, &status, 0);
+        close(master);
+        char message[192];
+        snprintf(message, sizeof(message), "Unable to confirm child exec: errno=%d", pipe_failed);
+        throw_state(env, message);
+        return 0;
+    }
+    if (error_remaining != 0) {
+        int status;
+        (void)waitpid(child, &status, 0);
+        close(master);
+        throw_state(env, "Child returned an incomplete exec error record");
+        return 0;
+    }
+    if (child_error.stage != 0) {
+        int status;
+        (void)waitpid(child, &status, 0);
+        close(master);
+        char message[192];
+        snprintf(message, sizeof(message),
+                 "PTY child setup failed: stage=%d errno=%d",
+                 child_error.stage, child_error.error_number);
+        throw_state(env, message);
+        return 0;
+    }
+
     uint64_t packed = ((uint64_t)(uint32_t)child << 32) | (uint32_t)master;
     return (jlong)packed;
 }

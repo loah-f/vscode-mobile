@@ -60,6 +60,7 @@ typedef struct PtySession {
     int closing;
     unsigned int active_operations;
     pthread_mutex_t mutex;
+    pthread_mutex_t wait_mutex;
     pthread_cond_t idle;
     struct PtySession *next;
 } PtySession;
@@ -103,7 +104,12 @@ static uint64_t session_register(int master_fd, pid_t child_pid) {
     if (pthread_mutex_init(&session->mutex, NULL) != 0) {
         close(session->cancel_fd); free(session); return 0;
     }
+    if (pthread_mutex_init(&session->wait_mutex, NULL) != 0) {
+        pthread_mutex_destroy(&session->mutex);
+        close(session->cancel_fd); free(session); return 0;
+    }
     if (pthread_cond_init(&session->idle, NULL) != 0) {
+        pthread_mutex_destroy(&session->wait_mutex);
         pthread_mutex_destroy(&session->mutex);
         close(session->cancel_fd); free(session); return 0;
     }
@@ -171,8 +177,8 @@ static void free_string_array(char **values) {
  * and allocations happen before fork. The child performs only process setup
  * and execve; it never calls back into the JVM.
  *
- * Return value packs pid in the high 32 bits and PTY master fd in the low
- * 32 bits. Zero is reserved for failure (an exception is also raised).
+ * Returns an opaque positive session ID. Zero is reserved for failure
+ * (an exception is also raised).
  */
 JNIEXPORT jlong JNICALL
 Java_com_vscodemobile_runtime_PtyNative_startNative(
@@ -423,24 +429,45 @@ Java_com_vscodemobile_runtime_PtyNative_waitNative(JNIEnv *env, jobject thiz, jl
     if (id <= 0 || timeout_ms < 0) return -3;
     PtySession *session = session_acquire((uint64_t)id);
     if (session == NULL) return -2;
+
+    /* Only one waiter may call waitpid() for this child at a time. */
+    pthread_mutex_lock(&session->wait_mutex);
     struct timespec started, now, pause = { .tv_sec = 0, .tv_nsec = 10 * 1000 * 1000 };
-    if (clock_gettime(CLOCK_MONOTONIC, &started) != 0) { session_release(session); return -2; }
+    if (clock_gettime(CLOCK_MONOTONIC, &started) != 0) {
+        pthread_mutex_unlock(&session->wait_mutex);
+        session_release(session);
+        return -2;
+    }
     for (;;) {
         int status = 0;
         pid_t result = waitpid(session->child_pid, &status, WNOHANG);
         if (result == session->child_pid) {
+            int exit_code = WIFEXITED(status) ? WEXITSTATUS(status) :
+                            (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 255);
+            pthread_mutex_unlock(&session->wait_mutex);
             session_release(session);
-            if (WIFEXITED(status)) return WEXITSTATUS(status);
-            if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
-            return 255;
+            return exit_code;
         }
-        if (result < 0 && errno != EINTR) { session_release(session); return -2; }
-        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) { session_release(session); return -2; }
+        if (result < 0 && errno != EINTR) {
+            pthread_mutex_unlock(&session->wait_mutex);
+            session_release(session);
+            return -2;
+        }
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+            pthread_mutex_unlock(&session->wait_mutex);
+            session_release(session);
+            return -2;
+        }
         jlong elapsed = (jlong)(now.tv_sec - started.tv_sec) * 1000 +
                         (jlong)(now.tv_nsec - started.tv_nsec) / 1000000;
-        if (elapsed >= timeout_ms) { session_release(session); return -1; }
+        if (elapsed >= timeout_ms) {
+            pthread_mutex_unlock(&session->wait_mutex);
+            session_release(session);
+            return -1;
+        }
         while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
-        pause.tv_sec = 0; pause.tv_nsec = 10 * 1000 * 1000;
+        pause.tv_sec = 0;
+        pause.tv_nsec = 10 * 1000 * 1000;
     }
 }
 
@@ -463,24 +490,46 @@ Java_com_vscodemobile_runtime_PtyNative_closeNative(JNIEnv *env, jobject thiz, j
         pthread_cond_wait(&session->idle, &session->mutex);
     pthread_mutex_unlock(&session->mutex);
 
+    /*
+     * Reap the direct child and terminate the process group independently.
+     * waitNative() may already have reaped the leader while descendants remain.
+     */
     (void)kill(-session->child_pid, SIGTERM);
     struct timespec pause = { .tv_sec = 0, .tv_nsec = 10 * 1000 * 1000 };
     int status = 0;
-    int reaped = 0;
+    int child_reaped = 0;
+    int group_gone = 0;
     for (int attempt = 0; attempt < 50; attempt++) {
-        pid_t result = waitpid(session->child_pid, &status, WNOHANG);
-        if (result == session->child_pid || (result < 0 && errno == ECHILD)) { reaped = 1; break; }
-        if (result < 0 && errno != EINTR) break;
+        if (!child_reaped) {
+            pid_t result = waitpid(session->child_pid, &status, WNOHANG);
+            if (result == session->child_pid || (result < 0 && errno == ECHILD)) {
+                child_reaped = 1;
+            } else if (result < 0 && errno != EINTR) {
+                child_reaped = 1;
+            }
+        }
+
+        if (kill(-session->child_pid, 0) != 0 && errno == ESRCH) {
+            group_gone = 1;
+        } else {
+            group_gone = 0;
+        }
+        if (child_reaped && group_gone) break;
+
         while (nanosleep(&pause, &pause) != 0 && errno == EINTR) {}
-        pause.tv_sec = 0; pause.tv_nsec = 10 * 1000 * 1000;
+        pause.tv_sec = 0;
+        pause.tv_nsec = 10 * 1000 * 1000;
     }
-    if (!reaped) {
-        (void)kill(-session->child_pid, SIGKILL);
+
+    if (!group_gone) (void)kill(-session->child_pid, SIGKILL);
+    if (!child_reaped) {
         while (waitpid(session->child_pid, &status, 0) < 0 && errno == EINTR) {}
     }
+
     close(session->master_fd);
     close(session->cancel_fd);
     pthread_cond_destroy(&session->idle);
+    pthread_mutex_destroy(&session->wait_mutex);
     pthread_mutex_destroy(&session->mutex);
     free(session);
 }
